@@ -1,5 +1,6 @@
 // Движок чтения: постраничный вывод через CSS-колонки или обычная прокрутка.
 import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffsetIn } from './util.js';
+import { buildStyleCss } from './styles.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -29,6 +30,11 @@ export class Reader {
     this.W = 0;
     this.H = 0;
     this.gap = 40;
+    this.pw = 0;
+    this.step = 1;
+    this.gestureAt = 0;
+    this.styleEl = document.createElement('style');
+    document.head.append(this.styleEl);
     this.history = [];
     this._token = 0;
     this.visible = false;
@@ -50,27 +56,50 @@ export class Reader {
     this.s = s;
     this._applyStyle();
     if (!live || !old) return;
-    const layoutKeys = ['mode', 'fontFamily', 'fontSize', 'bold', 'lineHeight', 'margin', 'vmargin', 'align', 'hyphens', 'indent', 'para', 'status'];
-    if (layoutKeys.some((k) => old[k] !== s[k])) this.relayout(pos);
+    if (layoutSig(old) !== layoutSig(s)) this.relayout(pos);
+    else this._updateStatus();
   }
 
   _applyStyle() {
     const s = this.s;
     const r = this.root.style;
+    const fg = s.colorText;
+    r.setProperty('--bg', s.colorBg);
+    r.setProperty('--fg', fg);
+    r.setProperty('--fgc', s.textOpacity < 100 ? `color-mix(in srgb, ${fg} ${s.textOpacity}%, transparent)` : fg);
+    r.setProperty('--link', s.colorLink);
+    r.setProperty('--stc', s.colorStatus || fg);
+    r.setProperty('--tex', s.skin ? `url("skins/${s.skin}.png")` : 'none');
     r.setProperty('--fs', s.fontSize + 'px');
     r.setProperty('--lh', s.lineHeight);
-    r.setProperty('--ff', s.fontFamily === 'user' ? '"AlUserFont", Georgia, serif' : s.fontFamily);
-    r.setProperty('--fw', s.bold ? '700' : '400');
+    r.setProperty('--ff', s.fontFamily);
+    r.setProperty('--fw', String(s.bold ? Math.max(700, Number(s.weight)) : Number(s.weight)));
+    r.setProperty('--fi', s.italic ? 'italic' : 'normal');
+    r.setProperty('--ls', s.letterSpacing + 'em');
+    r.setProperty('--ws', s.wordSpacing + 'em');
     r.setProperty('--align', s.align);
     r.setProperty('--hyph', s.hyphens ? 'auto' : 'manual');
     r.setProperty('--indent', s.indent + 'em');
     r.setProperty('--para', s.para + 'em');
-    r.setProperty('--mx', s.margin + 'px');
-    r.setProperty('--mt', s.vmargin + 'px');
-    r.setProperty('--mb', s.vmargin + (s.status ? 26 : 0) + 'px');
-    r.setProperty('--gap', this.gap + 'px');
-    this.root.dataset.mode = s.mode;
-    this.root.dataset.anim = s.animation;
+    r.setProperty('--empty', s.emptyLine);
+    const stH = s.status ? s.stSize + 14 : 0;
+    const top = s.stPos === 'top';
+    r.setProperty('--ml', s.marginLeft + 'px');
+    r.setProperty('--mr', s.marginRight + 'px');
+    r.setProperty('--mt', s.marginTop + (top ? stH : 0) + 'px');
+    r.setProperty('--mb', s.marginBottom + (top ? 0 : stH) + 'px');
+    r.setProperty('--gap', s.colGap + 'px');
+    r.setProperty('--stsize', s.stSize + 'px');
+    const d = this.root.dataset;
+    d.mode = s.mode;
+    d.anim = s.animation;
+    d.status = s.status ? 'on' : 'off';
+    d.stpos = s.stPos;
+    d.dropcap = s.dropcap ? '1' : '0';
+    d.secnew = s.sectionNewPage ? '1' : '0';
+    for (const k of ['stTitle', 'stPage', 'stPct', 'stClock', 'stLine']) d[k] = s[k] ? 'on' : 'off';
+    this.styleEl.textContent = buildStyleCss(s.styles, s);
+    this.gap = s.colGap;
   }
 
   // ------------------------------------------------------------------- загрузка --
@@ -130,7 +159,17 @@ export class Reader {
   _measure() {
     this.W = Math.max(50, this.viewport.clientWidth);
     this.H = Math.max(50, this.viewport.clientHeight);
-    this.flow.style.setProperty('--w', this.W + 'px');
+    const gap = this.gap;
+    let n = this.s.columns === 'auto' ? (this.W >= 1500 ? 3 : this.W >= 820 ? 2 : 1) : Number(this.s.columns) || 1;
+    if (this.s.mode === 'scroll') n = 1;
+    // ширина колонки не меньше 160px
+    while (n > 1 && (this.W - (n - 1) * gap) / n < 160) n--;
+    const colW = Math.floor((this.W - (n - 1) * gap) / n);
+    this.cols = n;
+    this.pw = n * colW + (n - 1) * gap;
+    this.step = this.pw + gap;
+    this.flow.style.setProperty('--w', this.pw + 'px');
+    this.flow.style.setProperty('--cw', colW + 'px');
     this.flow.style.setProperty('--h', this.H + 'px');
   }
 
@@ -143,7 +182,7 @@ export class Reader {
     }
     this.viewport.scrollTop = 0;
     const sw = this.flow.scrollWidth;
-    this.pages = Math.max(1, Math.round((sw + this.gap) / (this.W + this.gap)));
+    this.pages = Math.max(1, Math.round((sw + this.gap) / this.step));
   }
 
   relayout(pos) {
@@ -218,7 +257,7 @@ export class Reader {
 
   _pageOfRect(rect) {
     const fr = this.flow.getBoundingClientRect();
-    return clamp(Math.floor((rect.left - fr.left + 1) / (this.W + this.gap)), 0, this.pages - 1);
+    return clamp(Math.floor((rect.left - fr.left + 1) / this.step), 0, this.pages - 1);
   }
 
   _scrollToRect(rect) {
@@ -270,8 +309,10 @@ export class Reader {
       return this._changed();
     }
     p = clamp(p, 0, this.pages - 1);
-    this.flow.style.transition = animate && this.s.animation === 'slide' ? 'transform .2s ease-out' : 'none';
-    this.flow.style.transform = `translate3d(${-p * (this.W + this.gap)}px,0,0)`;
+    const anim = animate && this.page !== p ? this.s.animation : 'none';
+    this.flow.style.transition = anim === 'slide' ? 'transform .2s ease-out' : 'none';
+    this.flow.style.transform = `translate3d(${-p * this.step}px,0,0)`;
+    if (anim === 'fade') this.flow.animate?.([{ opacity: 0.1 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
     this.page = p;
     this._clearHighlight();
     this._changed();
@@ -286,9 +327,11 @@ export class Reader {
   _updateStatus() {
     if (!this.book) return;
     const st = this.status;
+    const p = this.percent();
     st.title.textContent = this.book.titleFor(this.ch);
     st.page.textContent = this.s.mode === 'scroll' ? '' : `${this.page + 1} / ${this.pages}`;
-    st.pct.textContent = (this.percent() * 100).toFixed(1).replace('.', ',') + '%';
+    st.pct.textContent = (p * 100).toFixed(1).replace('.', ',') + '%';
+    if (st.line) st.line.style.width = (p * 100).toFixed(2) + '%';
   }
 
   // ------------------------------------------------------------------ навигация --
@@ -319,6 +362,20 @@ export class Reader {
     if (this.page > 0) return this.goPage(this.page - 1);
     if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true });
     this.cb.toast('Начало книги');
+  }
+
+  /** Пролистать несколько страниц (внутри главы; на границе — переход в соседнюю главу). */
+  async skipPages(n) {
+    if (!this.book) return;
+    if (this.s.mode === 'scroll') {
+      this.viewport.scrollBy({ top: n * this.viewport.clientHeight * 0.9, behavior: 'smooth' });
+      return;
+    }
+    const target = this.page + n;
+    if (target >= 0 && target < this.pages) return this.goPage(target);
+    if (n > 0) return this.nextChapter();
+    if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true });
+    return this.goPage(0);
   }
 
   async nextChapter() {
@@ -521,30 +578,9 @@ export class Reader {
       if (this.s?.mode === 'scroll') this._changed();
     });
 
-    // Касания: тап по зонам и свайпы
-    let sx = 0;
-    let sy = 0;
-    let st = 0;
-    this.stage.addEventListener('touchstart', (e) => {
-      const t = e.touches[0];
-      sx = t.clientX;
-      sy = t.clientY;
-      st = Date.now();
-    }, { passive: true });
-    this.stage.addEventListener('touchend', (e) => {
-      if (this.s.mode !== 'pages') return;
-      const t = e.changedTouches[0];
-      const dx = t.clientX - sx;
-      const dy = t.clientY - sy;
-      if (Date.now() - st < 700 && Math.abs(dx) > 55 && Math.abs(dx) > Math.abs(dy) * 1.6) {
-        this._swiped = Date.now();
-        if (dx < 0) this.next();
-        else this.prev();
-      }
-    }, { passive: true });
-
-    this.stage.addEventListener('click', async (e) => {
-      if (Date.now() - (this._swiped || 0) < 400) return;
+    // Тап: ссылки обрабатываем здесь, остальное — в приложение (зоны 3×3)
+    this.stage.addEventListener('click', (e) => {
+      if (Date.now() - (this.gestureAt || 0) < 450) return;
       const a = e.target.closest?.('a');
       if (a) {
         if (a.dataset.href !== undefined || a.dataset.ch != null) {
@@ -556,14 +592,12 @@ export class Reader {
       const sel = getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim()) return;
       const rect = this.stage.getBoundingClientRect();
-      const x = (e.clientX - rect.left) / rect.width;
-      const y = (e.clientY - rect.top) / rect.height;
-      let zone = 'center';
-      if (x < 0.3) zone = 'left';
-      else if (x > 0.7) zone = 'right';
-      else if (this.s.mode === 'scroll') zone = y < 0.25 ? 'left' : y > 0.75 ? 'right' : 'center';
-      if (this.s.tapSwap && zone !== 'center') zone = zone === 'left' ? 'right' : 'left';
-      this.cb.tap(zone);
+      this.cb.tap({
+        fx: (e.clientX - rect.left) / rect.width,
+        fy: (e.clientY - rect.top) / rect.height,
+        y: e.clientY - rect.top,
+        h: rect.height,
+      });
     });
   }
 
@@ -585,4 +619,13 @@ export class Reader {
       this.cb.toast('Не удалось перейти по ссылке');
     }
   }
+}
+
+/** Часть настроек, от которой зависит разбивка на страницы. */
+function layoutSig(s) {
+  return JSON.stringify([
+    s.mode, s.fontFamily, s.fontSize, s.weight, s.bold, s.italic, s.lineHeight, s.letterSpacing, s.wordSpacing,
+    s.marginTop, s.marginBottom, s.marginLeft, s.marginRight, s.columns, s.colGap, s.align, s.hyphens, s.indent,
+    s.para, s.emptyLine, s.dropcap, s.sectionNewPage, s.styles, s.status, s.stPos, s.stSize, s.colorHeading,
+  ]);
 }

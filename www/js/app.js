@@ -4,10 +4,11 @@ import { library, prefs } from './store.js';
 import { parseBook } from './parsers/index.js';
 import { Reader } from './reader.js';
 import { Tts } from './tts.js';
-import { DEFAULTS, FONTS, SCHEMA, THEMES } from './settings.js';
+import { cfg } from './config.js';
+import { createSettingsUI } from './settings-ui.js';
+import { attachGestures } from './gestures.js';
 
 // ============================================================ состояние =====
-const settings = { ...DEFAULTS, ...prefs.get('settings', {}) };
 const state = { rec: null, book: null, menu: false, wake: null };
 
 const readerEl = $('#reader');
@@ -16,7 +17,7 @@ const reader = new Reader({
   stage: $('#stage'),
   viewport: $('#viewport'),
   flow: $('#flow'),
-  status: { title: $('#st-title'), page: $('#st-page'), pct: $('#st-pct') },
+  status: { title: $('#st-title'), page: $('#st-page'), pct: $('#st-pct'), line: $('#st-line i') },
   onPosition: (pos, percent) => savePosition(pos, percent),
   onTap: (zone) => onTap(zone),
   onNote: (note) => showNote(note),
@@ -24,7 +25,7 @@ const reader = new Reader({
   onHistory: (n) => ($('#b-back').hidden = n === 0),
 });
 const tts = new Tts(reader, {
-  getRate: () => settings.ttsRate,
+  getRate: () => cfg.g.ttsRate,
   onState: (s) => {
     const use = $('#b-tts use');
     use.setAttribute('href', s === 'playing' ? '#i-pause' : '#i-play');
@@ -62,11 +63,13 @@ window.addEventListener('popstate', () => {
   if (close) close();
 });
 
-function openSheet({ title, pad = false, onClose }) {
+function openSheet({ title, pad = false, onClose, back = false }) {
   const overlay = el('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
   const body = el('div', { class: 'sheet-body' + (pad ? ' pad' : '') });
   const closeBtn = el('button', { class: 'icon-btn', 'aria-label': 'Закрыть', onclick: () => closeTopLayer() }, iconEl('i-close'));
-  const sheet = el('div', { class: 'sheet' }, el('div', { class: 'sheet-head' }, el('h2', { text: title }), closeBtn), body);
+  const backBtn = el('button', { class: 'icon-btn back', 'aria-label': 'Назад', hidden: true }, iconEl('i-back'));
+  const titleEl = el('h2', { text: title });
+  const sheet = el('div', { class: 'sheet' }, el('div', { class: 'sheet-head' }, back ? backBtn : null, titleEl, closeBtn), body);
   overlay.append(sheet);
   overlay.addEventListener('mousedown', (e) => {
     if (e.target === overlay) closeTopLayer();
@@ -80,7 +83,7 @@ function openSheet({ title, pad = false, onClose }) {
     onClose?.();
   };
   pushLayer(remove);
-  return { body, close: () => closeTopLayer(), root: overlay };
+  return { body, close: () => closeTopLayer(), root: overlay, back: backBtn, setTitle: (t) => (titleEl.textContent = t) };
 }
 
 function iconEl(id) {
@@ -95,27 +98,33 @@ function iconEl(id) {
 const hasDialog = () => !!$('#dialog-root').firstChild;
 
 // ============================================================ настройки =====
-function applyTheme() {
-  const t = THEMES.find((x) => x.id === settings.theme) || THEMES[0];
-  const s = readerEl.style;
-  s.setProperty('--bg', t.bg);
-  s.setProperty('--fg', t.fg);
-  s.setProperty('--tex', t.tex ? `url("${t.tex}")` : 'none');
-  s.setProperty('--link', t.dark ? '#8ab4f8' : '#1a5fb4');
-  $('#dim').style.opacity = String(1 - settings.brightness / 100);
-  readerEl.dataset.status = settings.status ? 'on' : 'off';
-  if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = t.bg;
+const eff = () => cfg.effective();
+
+function applyAll() {
+  const S = eff();
+  document.documentElement.dataset.theme = S.uiTheme === 'auto' ? '' : S.uiTheme;
+  $('#dim').style.opacity = String(1 - S.brightness / 100);
+  if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = S.colorBg;
+  reader.setSettings(S);
   updateWakeLock();
 }
 
-function commitSettings() {
-  prefs.set('settings', settings);
-  applyTheme();
-  reader.setSettings(settings);
+let commitTimer;
+function commit() {
+  clearTimeout(commitTimer);
+  commitTimer = setTimeout(() => {
+    cfg.save();
+    applyAll();
+  }, 90);
+}
+function commitNow() {
+  clearTimeout(commitTimer);
+  cfg.save();
+  applyAll();
 }
 
 async function updateWakeLock() {
-  const want = settings.keepAwake && !readerEl.hidden && document.visibilityState === 'visible';
+  const want = cfg.g.keepAwake && !readerEl.hidden && document.visibilityState === 'visible';
   try {
     if (want && !state.wake && navigator.wakeLock) {
       state.wake = await navigator.wakeLock.request('screen');
@@ -129,127 +138,43 @@ async function updateWakeLock() {
   }
 }
 
-// ---- свой шрифт
-async function loadUserFont() {
+// ---- свои шрифты (можно добавить несколько)
+const userFonts = { list: [] };
+async function loadUserFonts() {
+  userFonts.list = [];
   try {
-    const rec = await library.getMeta('userFont');
-    if (!rec) return null;
-    const face = new FontFace('AlUserFont', await rec.blob.arrayBuffer());
-    await face.load();
-    document.fonts.add(face);
-    return rec.name;
+    let recs = (await library.getMeta('userFonts')) || [];
+    const legacy = await library.getMeta('userFont');
+    if (legacy && !recs.length) recs = [legacy];
+    for (const r of recs) {
+      const name = r.name.replace(/["\\]/g, '');
+      const face = new FontFace(`UF ${name}`, await r.blob.arrayBuffer());
+      await face.load();
+      document.fonts.add(face);
+      userFonts.list.push({ name, blob: r.blob });
+    }
   } catch {
-    return null;
+    /* шрифты необязательны */
   }
 }
-let userFontName = null;
+const fontsApi = {
+  names: () => userFonts.list.map((f) => f.name),
+  async add(file) {
+    const name = file.name.replace(/\.\w+$/, '').replace(/["\\]/g, '');
+    const recs = userFonts.list.filter((f) => f.name !== name).map((f) => ({ name: f.name, blob: f.blob }));
+    recs.push({ name, blob: new Blob([await file.arrayBuffer()]) });
+    await library.putMeta('userFonts', recs);
+    await loadUserFonts();
+    return name;
+  },
+  async clear() {
+    await library.putMeta('userFonts', []);
+    await library.delMeta('userFont');
+    await loadUserFonts();
+  },
+};
 
-function openSettings() {
-  const sheet = openSheet({ title: 'Настройки' });
-  const body = sheet.body;
-  let tick;
-  const apply = () => {
-    clearTimeout(tick);
-    tick = setTimeout(commitSettings, 90);
-  };
-
-  for (const item of SCHEMA) {
-    if (item.section) {
-      body.append(el('div', { class: 'set-section', text: item.section }));
-      continue;
-    }
-    const id = 'set-' + item.key;
-    const value = settings[item.key];
-    if (item.type === 'themes') {
-      const grid = el('div', { class: 'themes' });
-      for (const t of THEMES) {
-        const btn = el(
-          'button',
-          {
-            class: 'theme',
-            'aria-pressed': String(t.id === settings.theme),
-            onclick: () => {
-              settings.theme = t.id;
-              grid.querySelectorAll('.theme').forEach((b) => b.setAttribute('aria-pressed', String(b === btn)));
-              commitSettings();
-            },
-          },
-          el('div', { class: 'sw', style: `background-color:${t.bg};color:${t.fg};${t.tex ? `background-image:url(${t.tex})` : ''}`, text: 'Аа' }),
-          el('small', { text: t.name }),
-        );
-        grid.append(btn);
-      }
-      body.append(el('div', { class: 'set-row col' }, el('label', { text: item.label }), grid));
-    } else if (item.type === 'range') {
-      const val = el('span', { class: 'val', text: item.fmt(value) });
-      const input = el('input', { id, type: 'range', min: item.min, max: item.max, step: item.step, value });
-      input.addEventListener('input', () => {
-        settings[item.key] = Number(input.value);
-        val.textContent = item.fmt(settings[item.key]);
-        apply();
-        if (item.key === 'ttsRate') tts.refresh();
-      });
-      body.append(el('div', { class: 'set-row' }, el('label', { for: id }, item.label, val), input));
-    } else if (item.type === 'switch') {
-      const input = el('input', { id, type: 'checkbox', role: 'switch', checked: !!value });
-      input.addEventListener('change', () => {
-        settings[item.key] = input.checked;
-        commitSettings();
-      });
-      body.append(el('div', { class: 'set-row' }, el('label', { for: id, text: item.label }), el('span', { class: 'switch' }, input, el('i'))));
-    } else if (item.type === 'select' || item.type === 'font') {
-      const options = item.type === 'font' ? [...FONTS, ...(userFontName ? [['user', `Свой: ${userFontName}`]] : [])] : item.options;
-      const select = el('select', { id }, options.map(([v, label]) => el('option', { value: v, text: label, selected: v === value })));
-      select.addEventListener('change', () => {
-        settings[item.key] = select.value;
-        commitSettings();
-      });
-      body.append(el('div', { class: 'set-row' }, el('label', { for: id, text: item.label }), select));
-      if (item.type === 'font') {
-        const pick = el('input', { type: 'file', accept: '.ttf,.otf,.woff,.woff2', hidden: true });
-        pick.addEventListener('change', async () => {
-          const f = pick.files[0];
-          if (!f) return;
-          try {
-            await library.putMeta('userFont', { name: f.name.replace(/\.\w+$/, ''), blob: new Blob([await f.arrayBuffer()]) });
-            userFontName = await loadUserFont();
-            settings.fontFamily = 'user';
-            commitSettings();
-            toast('Шрифт загружен');
-            closeTopLayer();
-            setTimeout(openSettings, 60);
-          } catch {
-            toast('Не удалось загрузить шрифт');
-          }
-        });
-        body.append(
-          el('div', { class: 'set-actions' }, el('button', { class: 'btn', onclick: () => pick.click() }, 'Загрузить свой шрифт…'), pick),
-        );
-      }
-    }
-  }
-
-  body.append(
-    el(
-      'div',
-      { class: 'set-actions' },
-      el(
-        'button',
-        {
-          class: 'btn danger',
-          onclick: () => {
-            if (!confirm('Сбросить все настройки оформления?')) return;
-            Object.assign(settings, DEFAULTS);
-            commitSettings();
-            closeTopLayer();
-            setTimeout(openSettings, 60);
-          },
-        },
-        'Сбросить настройки',
-      ),
-    ),
-  );
-}
+const openSettings = createSettingsUI({ openSheet, iconEl, commit, toast, fonts: fontsApi });
 
 // ============================================================ библиотека =====
 function placeholderColor(s) {
@@ -389,8 +314,7 @@ async function startReading(rec, book) {
   library.save(rec).catch(() => {});
   $('#library').hidden = true;
   readerEl.hidden = false;
-  applyTheme();
-  reader.setSettings(settings);
+  applyAll();
   $('#bar-title').textContent = book.title;
   $('#bar-author').textContent = book.author || '';
   document.title = `${book.title} — AlReader`;
@@ -443,16 +367,121 @@ function setMenu(open) {
   }
 }
 
-function onTap(zone) {
+// ---- действия, которые можно назначать на тапы и жесты
+const stepSetting = (key, delta, min, max, label, fmt) => {
+  const v = Math.min(max, Math.max(min, Math.round((Number(cfg.get(key)) + delta) * 100) / 100));
+  cfg.set(key, v);
+  commitNow();
+  toast(`${label}: ${fmt(v)}`, 900);
+};
+const RUN = {
+  none: () => {},
+  next: () => reader.next(),
+  prev: () => reader.prev(),
+  next10: () => reader.skipPages(10),
+  prev10: () => reader.skipPages(-10),
+  nextch: () => reader.skipChapter(1),
+  prevch: () => reader.skipChapter(-1),
+  menu: () => setMenu(!state.menu),
+  toc: () => openToc(),
+  bookmarks: () => openBookmarks(),
+  addbm: () => addBookmark(),
+  search: () => openSearch(),
+  settings: () => openSettings(),
+  library: () => closeTopLayer(),
+  fontup: () => stepSetting('fontSize', 1, 10, 60, 'Шрифт', (v) => v + ' px'),
+  fontdown: () => stepSetting('fontSize', -1, 10, 60, 'Шрифт', (v) => v + ' px'),
+  brightup: () => stepSetting('brightness', 10, 20, 100, 'Яркость', (v) => v + '%'),
+  brightdown: () => stepSetting('brightness', -10, 20, 100, 'Яркость', (v) => v + '%'),
+  profile: () => nextProfile(),
+  tts: () => toggleTts(),
+  fullscreen: () => toggleFullscreen(),
+  back: () => reader.goBack(),
+  start: () => reader.goPercent(0),
+  end: () => reader.goPercent(1),
+  status: () => {
+    cfg.set('status', !cfg.g.status);
+    commitNow();
+  },
+};
+function runAction(name) {
+  if (hasDialog()) return;
+  (RUN[name] || RUN.none)();
+}
+
+function nextProfile() {
+  cfg.set('profile', (cfg.g.profile + 1) % cfg.profiles.length);
+  commitNow();
+  toast(`Профиль: ${cfg.profile.name}`, 1200);
+}
+
+function toggleTts() {
+  if (!tts.supported) return toast('Озвучка не поддерживается в этом браузере');
+  setMenu(false);
+  tts.toggle();
+}
+
+function zoneIndex(fx, fy) {
+  const z = cfg.g.zoneSize / 100;
+  const col = fx < z ? 0 : fx > 1 - z ? 2 : 1;
+  const row = fy < z ? 0 : fy > 1 - z ? 2 : 1;
+  return row * 3 + col;
+}
+
+function onTap({ fx, fy, y, h }) {
   if (!$('#note').hidden) {
     $('#note').hidden = true;
     return;
   }
   if (state.menu) return setMenu(false);
-  if (zone === 'left') reader.prev();
-  else if (zone === 'right') reader.next();
-  else setMenu(true);
+  const S = eff();
+  if (S.status && cfg.g.statusTap !== 'zone') {
+    const inStatus = S.stPos === 'bottom' ? h - y < S.stSize + 24 : y < S.stSize + 24;
+    if (inStatus) return runAction(cfg.g.statusTap);
+  }
+  runAction(cfg.g.taps[zoneIndex(fx, fy)]);
 }
+
+// Жесты на сенсорном экране
+let tuneBase = 0;
+let pinchBase = 0;
+attachGestures($('#stage'), {
+  config: () => cfg.g,
+  mode: () => cfg.g.mode,
+  fired: () => (reader.gestureAt = Date.now()),
+  swipe: (d) => runAction(cfg.g['swipe' + d]),
+  two: (d) => runAction(cfg.g['two2' + d]),
+  longTap: ({ fx, fy }) => runAction(cfg.g.longs[zoneIndex(fx, fy)]),
+  tune(kind, phase, frac) {
+    if (kind === 'brightness') {
+      if (phase === 'start') tuneBase = cfg.get('brightness');
+      const v = Math.round(Math.min(100, Math.max(20, tuneBase - frac * 140)));
+      $('#dim').style.opacity = String(1 - v / 100);
+      toast(`Яркость: ${v}%`, 700);
+      if (phase === 'end') {
+        cfg.set('brightness', v);
+        commitNow();
+      }
+    } else if (kind === 'font') {
+      if (phase === 'start') tuneBase = cfg.get('fontSize');
+      const v = Math.round(Math.min(60, Math.max(10, tuneBase - frac * 40)));
+      toast(`Шрифт: ${v} px`, 700);
+      if (phase === 'end' && v !== cfg.get('fontSize')) {
+        cfg.set('fontSize', v);
+        commitNow();
+      }
+    }
+  },
+  pinch(phase, scale) {
+    if (phase === 'start') pinchBase = cfg.get('fontSize');
+    const v = Math.round(Math.min(60, Math.max(10, pinchBase * scale)));
+    if (phase === 'move') toast(`Шрифт: ${v} px`, 600);
+    if (phase === 'end' && v !== cfg.get('fontSize')) {
+      cfg.set('fontSize', v);
+      commitNow();
+    }
+  },
+});
 
 function showNote(note) {
   const body = $('#note-body');
@@ -643,18 +672,15 @@ $('#b-library').addEventListener('click', () => closeTopLayer());
 $('#b-toc').addEventListener('click', openToc);
 $('#b-bookmarks').addEventListener('click', openBookmarks);
 $('#b-search').addEventListener('click', openSearch);
-$('#b-settings').addEventListener('click', openSettings);
+$('#b-settings').addEventListener('click', () => openSettings());
 $('#b-addbm').addEventListener('click', addBookmark);
 $('#b-prevch').addEventListener('click', () => reader.skipChapter(-1));
 $('#b-nextch').addEventListener('click', () => reader.skipChapter(1));
 $('#b-back').addEventListener('click', () => reader.goBack());
 $('#note-close').addEventListener('click', () => ($('#note').hidden = true));
 
-$('#b-tts').addEventListener('click', () => {
-  if (!tts.supported) return toast('Озвучка не поддерживается в этом браузере');
-  setMenu(false);
-  tts.toggle();
-});
+$('#b-tts').addEventListener('click', toggleTts);
+$('#b-profile').addEventListener('click', nextProfile);
 $('#b-ttsstop').addEventListener('click', () => tts.stop());
 
 const seek = $('#seek');
@@ -687,7 +713,7 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowRight':
     case 'PageDown':
     case 'ArrowDown':
-      if (settings.mode === 'scroll' && e.key === 'ArrowDown') return;
+      if (cfg.g.mode === 'scroll' && e.key === 'ArrowDown') return;
       e.preventDefault();
       reader.next();
       break;
@@ -698,7 +724,7 @@ document.addEventListener('keydown', (e) => {
     case 'ArrowLeft':
     case 'PageUp':
     case 'ArrowUp':
-      if (settings.mode === 'scroll' && e.key === 'ArrowUp') return;
+      if (cfg.g.mode === 'scroll' && e.key === 'ArrowUp') return;
       e.preventDefault();
       reader.prev();
       break;
@@ -730,15 +756,11 @@ document.addEventListener('keydown', (e) => {
       break;
     case '+':
     case '=':
-      settings.fontSize = Math.min(44, settings.fontSize + 1);
-      commitSettings();
-      toast(`Шрифт: ${settings.fontSize} px`, 900);
+      RUN.fontup();
       break;
     case '-':
     case '_':
-      settings.fontSize = Math.max(12, settings.fontSize - 1);
-      commitSettings();
-      toast(`Шрифт: ${settings.fontSize} px`, 900);
+      RUN.fontdown();
       break;
     default:
   }
@@ -816,11 +838,9 @@ if ('serviceWorker' in navigator && !window.Capacitor && location.protocol.start
 
 // ============================================================ запуск =====
 (async function init() {
-  userFontName = await loadUserFont();
-  if (settings.fontFamily === 'user' && !userFontName) settings.fontFamily = DEFAULTS.fontFamily;
-  applyTheme();
-  reader.setSettings(settings);
+  await loadUserFonts();
+  applyAll();
   await renderLibrary();
   if (library.inMemory) toast('Хранилище браузера недоступно: библиотека будет работать только до закрытия страницы', 5000);
-  window.__alreader = { reader, state, settings }; // удобно для отладки в консоли
+  window.__alreader = { reader, state, cfg }; // удобно для отладки в консоли
 })();

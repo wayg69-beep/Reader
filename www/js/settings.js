@@ -1,105 +1,285 @@
-// Настройки по умолчанию, темы, шрифты.
+// Модель настроек: общие + 4 профиля (как в AlReader), темы, шрифты, действия, описание экранов.
 
 export const FONTS = [
-  ['Georgia, "Times New Roman", serif', 'Georgia (с засечками)'],
+  ['Georgia, "Times New Roman", serif', 'Georgia'],
+  ['"Noto Serif", "Droid Serif", Georgia, serif', 'Noto Serif'],
   ['"Palatino Linotype", Palatino, "Book Antiqua", serif', 'Palatino'],
   ['"Times New Roman", Times, serif', 'Times New Roman'],
-  ['system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 'Системный (без засечек)'],
+  ['serif', 'Системный с засечками'],
+  ['system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 'Системный без засечек'],
+  ['Roboto, "Helvetica Neue", Arial, sans-serif', 'Roboto / Arial'],
   ['Verdana, Geneva, sans-serif', 'Verdana'],
+  ['"Trebuchet MS", "Segoe UI", sans-serif', 'Trebuchet'],
   ['"Courier New", ui-monospace, monospace', 'Моноширинный'],
+  ['cursive', 'Рукописный'],
 ];
 
-const dark = (id, name, bg, fg, tex) => ({ id, name, bg, fg, tex, dark: true });
-const light = (id, name, bg, fg, tex) => ({ id, name, bg, fg, tex, dark: false });
+export const SKINS = [
+  ['', 'Без текстуры'],
+  ['oldpaper-light', 'Старая бумага'],
+  ['sand-light', 'Песок'],
+  ['pargeting-light', 'Штукатурка'],
+  ['marble-light', 'Мрамор'],
+  ['granite-light', 'Гранит'],
+  ['wood', 'Дерево'],
+  ['wood-light', 'Дерево светлое'],
+  ['wood-dark', 'Дерево тёмное'],
+  ['leather-dark', 'Кожа'],
+  ['leather2-dark', 'Кожа 2'],
+  ['paper-dark', 'Тёмная бумага'],
+];
 
+const LINK_L = '#1a5fb4';
+const LINK_D = '#8ab4f8';
+const t = (id, name, text, bg, skin = '', link = null) => ({
+  id, name, text, bg, skin, link: link || (isDark(bg) ? LINK_D : LINK_L),
+});
+function isDark(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const lum = 0.299 * (n >> 16) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255);
+  return lum < 128;
+}
+
+/** Готовые темы (копируют цвета и текстуру в текущий профиль) */
 export const THEMES = [
-  light('paper', 'Бумага', '#fbf8f1', '#1f1d1a'),
-  light('white', 'Белая', '#ffffff', '#111111'),
-  light('sepia', 'Сепия', '#f4ecd8', '#3b2f1e'),
-  light('gray', 'Серая', '#d9d9d9', '#1c1c1c'),
-  dark('dim', 'Тёмная', '#1c1c1e', '#cfcfcf'),
-  dark('night', 'Ночь', '#000000', '#9a9a9a'),
-  // Текстуры из оригинального AlReader
-  light('oldpaper', 'Старая бумага', '#c3b16b', '#2b2412', 'skins/oldpaper-light.png'),
-  light('sand', 'Песок', '#c6b980', '#2b2412', 'skins/sand-light.png'),
-  light('pargeting', 'Штукатурка', '#bdae86', '#2b2412', 'skins/pargeting-light.png'),
-  light('marble', 'Мрамор', '#e3e0d8', '#1f1d1a', 'skins/marble-light.png'),
-  light('granite', 'Гранит', '#dae7d5', '#1d241b', 'skins/granite-light.png'),
-  dark('wood', 'Дерево', '#6c4923', '#f1e3c8', 'skins/wood.png'),
-  dark('woodlight', 'Дерево светлое', '#5a412e', '#f1e3c8', 'skins/wood-light.png'),
-  dark('wooddark', 'Дерево тёмное', '#241a12', '#d8c9a8', 'skins/wood-dark.png'),
-  dark('leather', 'Кожа', '#2b2720', '#d6cdb8', 'skins/leather-dark.png'),
-  dark('leather2', 'Кожа 2', '#322e25', '#d6cdb8', 'skins/leather2-dark.png'),
-  dark('paperdark', 'Тёмная бумага', '#393939', '#d0d0d0', 'skins/paper-dark.png'),
+  t('paper', 'Бумага', '#1f1d1a', '#fbf8f1'),
+  t('white', 'Белая', '#111111', '#ffffff'),
+  t('sepia', 'Сепия', '#3b2f1e', '#f4ecd8'),
+  t('gray', 'Серая', '#1c1c1c', '#d9d9d9'),
+  t('dim', 'Тёмная', '#cfcfcf', '#1c1c1e'),
+  t('night', 'Ночь', '#9a9a9a', '#000000'),
+  t('oldpaper', 'Старая бумага', '#2b2412', '#c3b16b', 'oldpaper-light'),
+  t('sand', 'Песок', '#2b2412', '#c6b980', 'sand-light'),
+  t('pargeting', 'Штукатурка', '#2b2412', '#bdae86', 'pargeting-light'),
+  t('marble', 'Мрамор', '#1f1d1a', '#e3e0d8', 'marble-light'),
+  t('granite', 'Гранит', '#1d241b', '#dae7d5', 'granite-light'),
+  t('wood', 'Дерево', '#f1e3c8', '#6c4923', 'wood'),
+  t('woodlight', 'Дерево светлое', '#f1e3c8', '#5a412e', 'wood-light'),
+  t('wooddark', 'Дерево тёмное', '#d8c9a8', '#241a12', 'wood-dark'),
+  t('leather', 'Кожа', '#d6cdb8', '#2b2720', 'leather-dark'),
+  t('leather2', 'Кожа 2', '#d6cdb8', '#322e25', 'leather2-dark'),
+  t('paperdark', 'Тёмная бумага', '#d0d0d0', '#393939', 'paper-dark'),
 ];
 
-export const DEFAULTS = {
-  theme: 'paper',
-  fontFamily: FONTS[0][0],
-  fontSize: 20,
-  bold: false,
-  lineHeight: 1.45,
-  margin: 22,
-  vmargin: 18,
-  align: 'justify',
-  hyphens: true,
-  indent: 1.4,
-  para: 0,
+// ---------------------------------------------------------------- стили элементов
+const S = (size, extra = {}) => ({
+  size, font: '', color: '', align: '', bold: '', italic: '', spacing: 0, left: 0, right: 0, indent: -1, lh: 0, ...extra,
+});
+
+export const STYLE_DEFS = [
+  { id: 'title', label: 'Заголовок', sel: ['#flow h1', '#flow h2', '#flow h3', '#flow h4', '#flow h5', '#flow h6'], def: S(135, { align: 'center', bold: 'yes', indent: 0, lh: 1.2 }) },
+  { id: 'subtitle', label: 'Подзаголовок', sel: ['#flow p.subtitle'], def: S(100, { align: 'center', bold: 'yes', indent: 0 }) },
+  { id: 'annotation', label: 'Аннотация', sel: ['#flow .annotation'], inner: ['#flow .annotation p'], def: S(92, { indent: 0 }) },
+  { id: 'epigraph', label: 'Эпиграф', sel: ['#flow .epigraph'], inner: ['#flow .epigraph p'], def: S(100, { italic: 'yes', left: 3, indent: 0 }) },
+  { id: 'author', label: 'Автор (подпись)', sel: ['#flow p.author'], def: S(100, { align: 'right', italic: 'yes', indent: 0 }) },
+  { id: 'cite', label: 'Цитата', sel: ['#flow .cite'], inner: ['#flow .cite p'], def: S(100, { left: 1.5, indent: 0 }) },
+  { id: 'poem', label: 'Стихи', sel: ['#flow .poem'], inner: ['#flow .poem p', '#flow .poem p.v'], def: S(100, { align: 'left', left: 1.5, indent: 0 }) },
+  { id: 'code', label: 'Код и форматированный текст', sel: ['#flow code', '#flow pre'], def: S(90, { indent: 0 }) },
+  { id: 'note', label: 'Окно сносок', sel: ['#note-body'], inner: ['#note-body p'], def: S(100, { indent: 0 }) },
+];
+
+// ---------------------------------------------------------------- действия
+export const ACTIONS = [
+  ['none', 'Ничего'],
+  ['next', 'Страница вперёд'],
+  ['prev', 'Страница назад'],
+  ['next10', 'Вперёд на 10 страниц'],
+  ['prev10', 'Назад на 10 страниц'],
+  ['nextch', 'Следующая глава'],
+  ['prevch', 'Предыдущая глава'],
+  ['menu', 'Меню'],
+  ['toc', 'Содержание'],
+  ['bookmarks', 'Закладки'],
+  ['addbm', 'Быстрая закладка'],
+  ['search', 'Поиск'],
+  ['settings', 'Настройки'],
+  ['library', 'В библиотеку'],
+  ['fontup', 'Шрифт крупнее'],
+  ['fontdown', 'Шрифт мельче'],
+  ['brightup', 'Ярче'],
+  ['brightdown', 'Темнее'],
+  ['profile', 'Следующий профиль (день/ночь)'],
+  ['tts', 'Озвучка вкл/выкл'],
+  ['fullscreen', 'Полный экран'],
+  ['back', 'Вернуться после перехода по ссылке'],
+  ['start', 'В начало книги'],
+  ['end', 'В конец книги'],
+  ['status', 'Показать/скрыть строку состояния'],
+];
+const EDGE = [
+  ['none', 'Ничего'],
+  ['brightness', 'Яркость'],
+  ['font', 'Размер шрифта'],
+];
+const STATUS_TAP = [['zone', 'Как обычный тап по зоне'], ...ACTIONS];
+
+// ---------------------------------------------------------------- значения по умолчанию
+export const GLOBAL_DEFAULTS = {
+  profile: 0,
   mode: 'pages',
   animation: 'slide',
-  tapSwap: false,
-  status: true,
-  brightness: 100,
+  uiTheme: 'auto',
   keepAwake: false,
   ttsRate: 1,
+  // тапы 3×3: ряд за рядом (верх, середина, низ)
+  taps: ['prev', 'menu', 'next', 'prev', 'menu', 'next', 'prev', 'next', 'next'],
+  longs: Array(9).fill('none'),
+  zoneSize: 33,
+  swipeL: 'next', swipeR: 'prev', swipeU: 'none', swipeD: 'none',
+  edgeL: 'brightness', edgeR: 'none',
+  two2L: 'none', two2R: 'none', two2U: 'none', two2D: 'none',
+  pinch: 'font',
+  statusTap: 'zone',
+  // строка состояния
+  status: true, stPos: 'bottom', stSize: 12,
+  stTitle: true, stPage: true, stPct: true, stClock: true, stBattery: true, stLine: false,
 };
 
-/** Описание экрана настроек: рисуется универсальным генератором в app.js */
-export const SCHEMA = [
-  { section: 'Оформление' },
-  { key: 'theme', label: 'Тема', type: 'themes' },
-  { key: 'brightness', label: 'Яркость', type: 'range', min: 20, max: 100, step: 1, fmt: (v) => v + '%' },
-  { section: 'Текст' },
-  { key: 'fontFamily', label: 'Шрифт', type: 'font' },
-  { key: 'fontSize', label: 'Размер шрифта', type: 'range', min: 12, max: 44, step: 1, fmt: (v) => v + ' px' },
-  { key: 'bold', label: 'Жирный шрифт', type: 'switch' },
-  { key: 'lineHeight', label: 'Межстрочный интервал', type: 'range', min: 1, max: 2.4, step: 0.05, fmt: (v) => v.toFixed(2) },
+const styleDefaults = () => Object.fromEntries(STYLE_DEFS.map((d) => [d.id, { ...d.def }]));
+
+export const PROFILE_DEFAULTS = {
+  name: 'Профиль',
+  fontFamily: FONTS[0][0], fontSize: 20, weight: 400, bold: false, italic: false,
+  lineHeight: 1.45, letterSpacing: 0, wordSpacing: 0, textOpacity: 100,
+  colorText: '#1f1d1a', colorBg: '#fbf8f1', colorLink: LINK_L, colorHeading: '', colorStatus: '', skin: '',
+  brightness: 100,
+  marginTop: 18, marginBottom: 18, marginLeft: 22, marginRight: 22,
+  columns: 'auto', colGap: 40,
+  align: 'justify', hyphens: true, indent: 1.4, para: 0, emptyLine: 1,
+  dropcap: false, sectionNewPage: false,
+  styles: styleDefaults(),
+};
+
+export function makeProfiles() {
+  const mk = (name, themeId) => {
+    const th = THEMES.find((x) => x.id === themeId);
+    return { ...structuredClone(PROFILE_DEFAULTS), name, colorText: th.text, colorBg: th.bg, colorLink: th.link, skin: th.skin };
+  };
+  return [mk('День', 'paper'), mk('Ночь', 'night'), mk('Сепия', 'sepia'), mk('Дерево', 'wood')];
+}
+
+// ---------------------------------------------------------------- экраны настроек
+const R = (key, label, min, max, step, fmt, extra = {}) => ({ type: 'range', key, label, min, max, step, fmt, ...extra });
+const SW = (key, label) => ({ type: 'switch', key, label });
+const SEL = (key, label, options) => ({ type: 'select', key, label, options });
+const pctf = (v) => v + '%';
+const pxf = (v) => v + ' px';
+const emf = (v) => Number(v).toFixed(1) + ' em';
+
+export const PAGES = [
   {
-    key: 'align',
-    label: 'Выравнивание',
-    type: 'select',
-    options: [
-      ['justify', 'По ширине'],
-      ['left', 'По левому краю'],
+    id: 'colors', title: 'Профили и цвета', hint: 'Профиль, готовые темы, цвета текста и фона, текстура, яркость',
+    items: [
+      { type: 'profile' },
+      { type: 'section', label: 'Готовые темы' },
+      { type: 'presets' },
+      { type: 'section', label: 'Цвета' },
+      { type: 'color', key: 'colorText', label: 'Текст' },
+      { type: 'color', key: 'colorBg', label: 'Фон' },
+      { type: 'color', key: 'colorLink', label: 'Ссылки' },
+      { type: 'color', key: 'colorHeading', label: 'Заголовки', optional: true },
+      { type: 'color', key: 'colorStatus', label: 'Строка состояния', optional: true },
+      R('textOpacity', 'Прозрачность текста', 30, 100, 1, pctf),
+      SEL('skin', 'Текстура фона', SKINS),
+      R('brightness', 'Яркость экрана', 20, 100, 1, pctf),
     ],
   },
-  { key: 'hyphens', label: 'Переносы слов', type: 'switch' },
-  { key: 'indent', label: 'Красная строка', type: 'range', min: 0, max: 3, step: 0.1, fmt: (v) => v.toFixed(1) + ' em' },
-  { key: 'para', label: 'Отступ между абзацами', type: 'range', min: 0, max: 1.5, step: 0.1, fmt: (v) => v.toFixed(1) + ' em' },
-  { section: 'Страница' },
   {
-    key: 'mode',
-    label: 'Режим чтения',
-    type: 'select',
-    options: [
-      ['pages', 'Страницы'],
-      ['scroll', 'Прокрутка'],
+    id: 'font', title: 'Шрифт и текст', hint: 'Гарнитура, размер, начертание, интервалы, выравнивание, переносы',
+    items: [
+      { type: 'font', key: 'fontFamily', label: 'Шрифт' },
+      { type: 'userfonts' },
+      R('fontSize', 'Размер шрифта', 10, 60, 1, pxf),
+      SEL('weight', 'Толщина символа', [[300, 'Тонкий'], [400, 'Обычный'], [500, 'Средний'], [600, 'Полужирный'], [800, 'Жирный'], [900, 'Очень жирный']]),
+      SW('bold', 'Полужирный'),
+      SW('italic', 'Курсив'),
+      R('lineHeight', 'Межстрочное расстояние', 0.9, 2.6, 0.05, (v) => Number(v).toFixed(2)),
+      R('letterSpacing', 'Разрядка (между буквами)', -0.05, 0.4, 0.01, (v) => Number(v).toFixed(2) + ' em'),
+      R('wordSpacing', 'Ширина пробела (добавка)', -0.2, 0.8, 0.02, (v) => Number(v).toFixed(2) + ' em'),
+      SEL('align', 'Выравнивание текста', [['justify', 'По ширине'], ['left', 'По левому краю'], ['right', 'По правому краю'], ['center', 'По центру']]),
+      SW('hyphens', 'Переносы слов'),
+      R('indent', 'Красная строка', 0, 4, 0.1, emf),
+      R('para', 'Отступ между абзацами', 0, 2, 0.1, emf),
+      R('emptyLine', 'Высота пустой строки', 0, 3, 0.1, emf),
+      SW('dropcap', 'Буквица (первая буква после заголовка)'),
     ],
   },
   {
-    key: 'animation',
-    label: 'Листание',
-    type: 'select',
-    options: [
-      ['slide', 'Со сдвигом'],
-      ['none', 'Мгновенно'],
+    id: 'page', title: 'Страница и колонки', hint: 'Режим чтения, количество колонок, поля, листание',
+    items: [
+      SEL('mode', 'Режим чтения', [['pages', 'Страницы'], ['scroll', 'Прокрутка']]),
+      SEL('animation', 'Анимация листания', [['slide', 'Сдвиг'], ['fade', 'Появление'], ['none', 'Без анимации']]),
+      SEL('columns', 'Колонок на странице', [['auto', 'Автоматически (2 на широком экране)'], ['1', '1'], ['2', '2'], ['3', '3']]),
+      R('colGap', 'Расстояние между колонками', 10, 120, 1, pxf),
+      { type: 'section', label: 'Поля' },
+      R('marginTop', 'Сверху', 0, 120, 1, pxf),
+      R('marginBottom', 'Снизу', 0, 120, 1, pxf),
+      R('marginLeft', 'Слева', 0, 160, 1, pxf),
+      R('marginRight', 'Справа', 0, 160, 1, pxf),
+      SW('sectionNewPage', 'Разделы внутри главы с новой страницы'),
     ],
   },
-  { key: 'margin', label: 'Поля по бокам', type: 'range', min: 0, max: 80, step: 1, fmt: (v) => v + ' px' },
-  { key: 'vmargin', label: 'Поля сверху и снизу', type: 'range', min: 0, max: 80, step: 1, fmt: (v) => v + ' px' },
-  { key: 'status', label: 'Строка состояния', type: 'switch' },
-  { key: 'tapSwap', label: 'Поменять зоны листания местами', type: 'switch' },
-  { key: 'keepAwake', label: 'Не гасить экран', type: 'switch' },
-  { section: 'Озвучка' },
-  { key: 'ttsRate', label: 'Скорость речи', type: 'range', min: 0.5, max: 2, step: 0.1, fmt: (v) => v.toFixed(1) + '×' },
+  { id: 'styles', title: 'Стили элементов', hint: 'Заголовки, эпиграфы, стихи, цитаты, аннотация…', items: [{ type: 'stylelist' }] },
+  {
+    id: 'touch', title: 'Тап-зоны и жесты', hint: 'Действия по тапам 3×3, свайпам, краям экрана и двум пальцам',
+    items: [
+      { type: 'section', label: 'Короткие тапы (сетка 3×3)' },
+      { type: 'grid', key: 'taps' },
+      R('zoneSize', 'Ширина крайних зон', 15, 45, 1, pctf),
+      SEL('statusTap', 'Тап по строке состояния', STATUS_TAP),
+      { type: 'section', label: 'Долгие тапы (сетка 3×3)' },
+      { type: 'grid', key: 'longs' },
+      { type: 'section', label: 'Свайпы одним пальцем' },
+      SEL('swipeL', 'Справа налево', ACTIONS),
+      SEL('swipeR', 'Слева направо', ACTIONS),
+      SEL('swipeU', 'Снизу вверх', ACTIONS),
+      SEL('swipeD', 'Сверху вниз', ACTIONS),
+      { type: 'section', label: 'Вертикальный свайп вдоль кромки экрана' },
+      SEL('edgeL', 'Левая кромка', EDGE),
+      SEL('edgeR', 'Правая кромка', EDGE),
+      { type: 'section', label: 'Жесты двумя пальцами' },
+      SEL('two2L', 'Справа налево', ACTIONS),
+      SEL('two2R', 'Слева направо', ACTIONS),
+      SEL('two2U', 'Снизу вверх', ACTIONS),
+      SEL('two2D', 'Сверху вниз', ACTIONS),
+      SEL('pinch', 'Щипок (масштабирование)', [['font', 'Меняет размер шрифта'], ['none', 'Ничего']]),
+    ],
+  },
+  {
+    id: 'status', title: 'Строка состояния', hint: 'Что показывать внизу или вверху страницы',
+    items: [
+      SW('status', 'Показывать строку состояния'),
+      SEL('stPos', 'Положение', [['bottom', 'Внизу'], ['top', 'Вверху']]),
+      R('stSize', 'Размер текста', 9, 22, 1, pxf),
+      SW('stTitle', 'Название главы'),
+      SW('stPage', 'Номер страницы'),
+      SW('stPct', 'Проценты'),
+      SW('stClock', 'Время'),
+      SW('stBattery', 'Заряд батареи'),
+      SW('stLine', 'Линия прочитанного'),
+    ],
+  },
+  {
+    id: 'misc', title: 'Экран и прочее', hint: 'Оформление приложения, подсветка, озвучка',
+    items: [
+      SEL('uiTheme', 'Оформление приложения', [['auto', 'Как в системе'], ['light', 'Светлое'], ['dark', 'Тёмное']]),
+      SW('keepAwake', 'Не гасить экран при чтении'),
+      R('ttsRate', 'Скорость озвучки', 0.5, 2, 0.1, (v) => Number(v).toFixed(1) + '×'),
+    ],
+  },
+  { id: 'backup', title: 'Резервная копия настроек', hint: 'Сохранить и восстановить все профили и жесты', items: [{ type: 'backup' }] },
+];
+
+export const STYLE_FIELDS = [
+  ['size', 'Размер (в % от текста)', { type: 'range', min: 50, max: 260, step: 5, fmt: pctf }],
+  ['font', 'Шрифт', { type: 'font', inherit: true }],
+  ['color', 'Цвет', { type: 'color', optional: true }],
+  ['align', 'Выравнивание', { type: 'select', options: [['', 'Как в тексте'], ['left', 'По левому краю'], ['center', 'По центру'], ['right', 'По правому краю'], ['justify', 'По ширине']] }],
+  ['bold', 'Полужирный', { type: 'select', options: [['', 'Как в тексте'], ['yes', 'Да'], ['no', 'Нет']] }],
+  ['italic', 'Курсив', { type: 'select', options: [['', 'Как в тексте'], ['yes', 'Да'], ['no', 'Нет']] }],
+  ['spacing', 'Разрядка', { type: 'range', min: -0.05, max: 0.5, step: 0.01, fmt: (v) => Number(v).toFixed(2) + ' em' }],
+  ['left', 'Левый отступ', { type: 'range', min: 0, max: 8, step: 0.1, fmt: emf }],
+  ['right', 'Правый отступ', { type: 'range', min: 0, max: 8, step: 0.1, fmt: emf }],
+  ['indent', 'Красная строка', { type: 'range', min: -1, max: 5, step: 0.1, fmt: (v) => (v < 0 ? 'как в тексте' : emf(v)) }],
+  ['lh', 'Межстрочное расстояние', { type: 'range', min: 0, max: 2.6, step: 0.05, fmt: (v) => (v <= 0 ? 'как в тексте' : Number(v).toFixed(2)) }],
 ];
