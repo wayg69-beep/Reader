@@ -28,9 +28,18 @@ const decodeEntities = (s) =>
  * Снисходительный разбор «почти XML»: незакрытые теги закрываются сами, лишние закрывающие
  * игнорируются, «голые» амперсанды не мешают. Нужен для кривых FB2 (как это делает AlReader).
  */
+const INLINE_TAGS = new Set(['emphasis', 'strong', 'strikethrough', 'sub', 'sup', 'code', 'style']);
+const BLOCK_TAGS = new Set(['p', 'v', 'subtitle', 'text-author', 'th', 'td']);
+const CARRY_STOP = new Set(['section', 'body', 'title', 'epigraph', 'poem', 'stanza', 'cite', 'annotation', 'history', 'description']);
+const CARRY_MAX = 40;
+
 function lenientXml(text) {
   const doc = document.implementation.createDocument(null, null);
   const stack = [];
+  // Незакрытые строчные теги (как <emphasis> без </emphasis> внутри абзаца):
+  // как в AlReader, стиль продолжается на следующие абзацы до явного закрытия.
+  let carry = [];
+  let carried = 0;
   let root = null;
   const re =
     /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(\/?)([A-Za-z_][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+|<)/g;
@@ -45,7 +54,22 @@ function lenientXml(text) {
       if (m[2] === '/') {
         let i = stack.length - 1;
         while (i >= 0 && stack[i].nodeName !== name) i--;
-        if (i >= 0) stack.length = i;
+        if (i >= 0) {
+          if (BLOCK_TAGS.has(name)) {
+            for (let k = stack.length - 1; k > i; k--) {
+              const n = stack[k];
+              if (INLINE_TAGS.has(n.nodeName) && !carry.some((c) => c.name === n.nodeName)) carry.push({ name: n.nodeName, attrs: [...n.attributes].map((a) => [a.name, a.value]) });
+            }
+          } else if (CARRY_STOP.has(name)) {
+            carry = [];
+            carried = 0;
+          } else if (INLINE_TAGS.has(name)) {
+            carry = carry.filter((c) => c.name !== name);
+          }
+          stack.length = i;
+        } else if (INLINE_TAGS.has(name)) {
+          carry = carry.filter((c) => c.name !== name);
+        }
       } else {
         if (!stack.length && root) continue;
         const el = doc.createElement(name);
@@ -62,6 +86,18 @@ function lenientXml(text) {
           doc.appendChild(el);
         }
         if (!m[5]) stack.push(el);
+        if (carry.length && BLOCK_TAGS.has(name) && !m[5]) {
+          if (++carried > CARRY_MAX) carry = [];
+          for (const c of carry) {
+            const w = doc.createElement(c.name);
+            for (const [k, v] of c.attrs) w.setAttribute(k, v);
+            stack[stack.length - 1].appendChild(w);
+            stack.push(w);
+          }
+        } else if (CARRY_STOP.has(name)) {
+          carry = [];
+          carried = 0;
+        }
       }
     } else if (m[6] !== undefined) addText(m[6] === '<' ? '<' : decodeEntities(m[6]));
   }
