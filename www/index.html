@@ -48,6 +48,7 @@
     <h1><svg class="ic lg"><use href="#i-book"/></svg> AlReader</h1>
     <div class="lib-actions">
       <button id="btn-open" class="btn primary"><svg class="ic"><use href="#i-folder"/></svg><span>Открыть книгу</span></button>
+      <button id="btn-folder" class="btn" hidden><svg class="ic"><use href="#i-folder"/></svg><span>Папка</span></button>
       <button id="btn-about" class="icon-btn" aria-label="О программе"><svg class="ic"><use href="#i-info"/></svg></button>
     </div>
   </header>
@@ -121,7 +122,7 @@
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="loading" hidden><div class="spinner"></div><span id="loading-text">Загрузка…</span></div>
 <div id="drop" hidden><div>Отпустите файл, чтобы открыть книгу</div></div>
-<input type="file" id="file-input" hidden>
+<input type="file" id="file-input" multiple hidden>
 
 <script type="module" src="js/app.js"></script>
 </body>
