@@ -1,7 +1,7 @@
 // Главный модуль: библиотека, панели чтения, диалоги.
 import { $, el, esc, hashBuffer, pct } from './util.js';
 import { library, prefs } from './store.js';
-import { parseBook, ACCEPT } from './parsers/index.js';
+import { parseBook } from './parsers/index.js';
 import { Reader } from './reader.js';
 import { Tts } from './tts.js';
 import { DEFAULTS, FONTS, SCHEMA, THEMES } from './settings.js';
@@ -318,7 +318,8 @@ async function renderLibrary() {
 // ============================================================ открытие книг =====
 function pickFile() {
   const input = $('#file-input');
-  input.accept = ACCEPT;
+  // accept намеренно не задаём: Android не знает MIME-тип .fb2 и делает такие файлы неактивными в выборе
+  input.removeAttribute('accept');
   input.value = '';
   input.click();
 }
