@@ -59,7 +59,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #library {
   min-height: 100%;
   max-width: 1100px; margin: 0 auto;
-  padding: calc(16px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right)) calc(32px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  padding: calc(16px + var(--sa-top, env(safe-area-inset-top))) calc(16px + var(--sa-right, env(safe-area-inset-right))) calc(32px + var(--sa-bottom, env(safe-area-inset-bottom))) calc(16px + var(--sa-left, env(safe-area-inset-left)));
 }
 #library[hidden] { display: none; }
 .lib-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }
@@ -107,10 +107,10 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #stage { position: absolute; inset: 0; overflow: hidden; }
 #viewport {
   position: absolute; overflow: hidden;
-  left: calc(var(--ml, 22px) + env(safe-area-inset-left));
-  right: calc(var(--mr, 22px) + env(safe-area-inset-right));
-  top: calc(var(--mt, 18px) + env(safe-area-inset-top));
-  bottom: calc(var(--mb, 44px) + env(safe-area-inset-bottom));
+  left: calc(var(--ml, 22px) + var(--sa-left, env(safe-area-inset-left)));
+  right: calc(var(--mr, 22px) + var(--sa-right, env(safe-area-inset-right)));
+  top: calc(var(--mt, 18px) + var(--sa-top, env(safe-area-inset-top)));
+  bottom: calc(var(--mb, 44px) + var(--sa-bottom, env(safe-area-inset-bottom)));
   user-select: text; -webkit-user-select: text;
 }
 #reader[data-mode="scroll"] #viewport { overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
@@ -176,13 +176,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .no-select, .no-select * { user-select: none !important; -webkit-user-select: none !important; -webkit-touch-callout: none; }
 
 #statusbar {
-  position: absolute; left: calc(var(--ml, 22px) + env(safe-area-inset-left)); right: calc(var(--mr, 22px) + env(safe-area-inset-right));
-  bottom: calc(env(safe-area-inset-bottom) + 6px); height: 20px; color: var(--stc, inherit);
+  position: absolute; left: calc(var(--ml, 22px) + var(--sa-left, env(safe-area-inset-left))); right: calc(var(--mr, 22px) + var(--sa-right, env(safe-area-inset-right)));
+  bottom: calc(var(--sa-bottom, env(safe-area-inset-bottom)) + 6px); height: 20px; color: var(--stc, inherit);
   display: flex; align-items: center; gap: 14px; font: var(--stsize, 12px)/1 system-ui, sans-serif; opacity: .75; pointer-events: none;
 }
 #st-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 #reader[data-status="off"] #statusbar, #reader[data-status="off"] #st-line { display: none; }
-#reader[data-stpos="top"] #statusbar { top: calc(env(safe-area-inset-top) + 6px); bottom: auto; }
+#reader[data-stpos="top"] #statusbar { top: calc(var(--sa-top, env(safe-area-inset-top)) + 6px); bottom: auto; }
 #reader[data-st-title="off"] #st-title { visibility: hidden; }
 #reader[data-st-page="off"] #st-page, #reader[data-st-pct="off"] #st-pct, #reader[data-st-clock="off"] #st-clock { display: none; }
 #st-line { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: rgba(127,127,127,.22); display: none; pointer-events: none; }
@@ -201,11 +201,11 @@ button { font: inherit; color: inherit; cursor: pointer; }
 }
 .bar.top {
   top: 0; display: flex; align-items: center; gap: 2px;
-  padding: calc(6px + env(safe-area-inset-top)) calc(8px + env(safe-area-inset-right)) 6px calc(8px + env(safe-area-inset-left));
+  padding: calc(6px + var(--sa-top, env(safe-area-inset-top))) calc(8px + var(--sa-right, env(safe-area-inset-right))) 6px calc(8px + var(--sa-left, env(safe-area-inset-left)));
   transform: translateY(-110%); opacity: 0; pointer-events: none;
 }
 .bar.bottom {
-  bottom: 0; padding: 10px calc(12px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(12px + env(safe-area-inset-left));
+  bottom: 0; padding: 10px calc(12px + var(--sa-right, env(safe-area-inset-right))) calc(8px + var(--sa-bottom, env(safe-area-inset-bottom))) calc(12px + var(--sa-left, env(safe-area-inset-left)));
   transform: translateY(110%); opacity: 0; pointer-events: none;
 }
 #reader[data-menu="open"] .bar { transform: none; opacity: 1; pointer-events: auto; }
@@ -219,7 +219,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* Сноски */
 #note {
-  position: absolute; z-index: 20; left: 50%; bottom: calc(18px + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  position: absolute; z-index: 20; left: 50%; bottom: calc(18px + var(--sa-bottom, env(safe-area-inset-bottom))); transform: translateX(-50%);
   width: min(560px, calc(100% - 24px)); max-height: 42vh; overflow: auto;
   background: var(--ui-card); color: var(--ui-fg); border: 1px solid var(--ui-line); border-radius: 14px; box-shadow: var(--shadow);
   padding: 14px 52px 14px 16px; font-size: 15px; user-select: text; -webkit-user-select: text;
@@ -239,7 +239,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .sheet {
   width: 100%; max-width: 620px; max-height: min(86vh, 760px); display: flex; flex-direction: column;
   background: var(--ui-card); color: var(--ui-fg); border-radius: 18px 18px 0 0; box-shadow: var(--shadow);
-  animation: rise .2s ease; padding-bottom: env(safe-area-inset-bottom);
+  animation: rise .2s ease; padding-bottom: var(--sa-bottom, env(safe-area-inset-bottom));
 }
 @media (min-width: 700px) {
   .overlay { align-items: center; }
@@ -305,7 +305,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 /* ============================ Служебное ============================ */
 #toast {
-  position: fixed; left: 50%; bottom: calc(90px + env(safe-area-inset-bottom)); transform: translate(-50%, 20px);
+  position: fixed; left: 50%; bottom: calc(90px + var(--sa-bottom, env(safe-area-inset-bottom))); transform: translate(-50%, 20px);
   background: rgba(24, 25, 30, .95); color: #fff; padding: 11px 18px; border-radius: 14px; font-size: 14px;
   max-width: calc(100% - 32px); text-align: center; z-index: 100; opacity: 0; pointer-events: none; transition: opacity .2s, transform .2s;
 }
@@ -393,10 +393,10 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
   position: absolute; top: 0; bottom: 0; width: min(420px, 92vw); display: flex; flex-direction: column; pointer-events: auto;
   background: var(--ui-card); color: var(--ui-fg); box-shadow: 0 0 40px rgba(0, 0, 0, .35);
   transition: transform .24s cubic-bezier(.2, .8, .2, 1), opacity .15s;
-  padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom);
+  padding-top: var(--sa-top, env(safe-area-inset-top)); padding-bottom: var(--sa-bottom, env(safe-area-inset-bottom));
 }
-.panel.right { right: 0; transform: translateX(104%); border-radius: 22px 0 0 22px; padding-right: env(safe-area-inset-right); }
-.panel.left { left: 0; transform: translateX(-104%); border-radius: 0 22px 22px 0; padding-left: env(safe-area-inset-left); }
+.panel.right { right: 0; transform: translateX(104%); border-radius: 22px 0 0 22px; padding-right: var(--sa-right, env(safe-area-inset-right)); }
+.panel.left { left: 0; transform: translateX(-104%); border-radius: 0 22px 22px 0; padding-left: var(--sa-left, env(safe-area-inset-left)); }
 .panel.in { transform: none; }
 .panel.peek { opacity: .12; }
 .panel .sheet-head { padding: 10px 10px 10px 18px; border-bottom: 0; }
@@ -453,7 +453,7 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .panel .list-item { margin: 0 10px; width: calc(100% - 20px); border-radius: 12px; border-bottom: 0; padding: 11px 12px; }
 
 /* Закладка-ленточка и кнопка */
-#ribbon { position: absolute; top: 0; right: calc(26px + env(safe-area-inset-right)); width: 26px; height: 40px; z-index: 4; pointer-events: none; color: #d6453d; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
+#ribbon { position: absolute; top: 0; right: calc(26px + var(--sa-right, env(safe-area-inset-right))); width: 26px; height: 40px; z-index: 4; pointer-events: none; color: #d6453d; filter: drop-shadow(0 1px 2px rgba(0,0,0,.35)); }
 #ribbon svg { width: 100%; height: 100%; fill: currentColor; stroke: none; }
 .icon-btn.on .ic { fill: currentColor; color: #ff8a80; }
 
@@ -472,7 +472,10 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .flipfx .leaf .ff { left: 0; backface-visibility: hidden; -webkit-backface-visibility: hidden; }
 .flipfx .leaf .back { transform: rotateY(180deg); }
 .flipfx .paper { background: color-mix(in srgb, var(--bg, #fff) 88%, #000); }
-.flipfx .sh { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: linear-gradient(to right, rgba(0,0,0,.45), rgba(0,0,0,0) 55%); }
-.flipfx .leaf .back .sh { background: linear-gradient(to left, rgba(0,0,0,.45), rgba(0,0,0,0) 55%); }
-.flipfx .oldleft .sh { background: linear-gradient(to left, rgba(0,0,0,.5), rgba(0,0,0,0) 55%); }
+.flipfx .sh { position: absolute; inset: 0; pointer-events: none; }
+.flipfx .oldleft .sh { opacity: 0; background: linear-gradient(to left, rgba(0,0,0,.55), rgba(0,0,0,0) 60%); }
 .flipfx .cast { position: absolute; top: 0; height: 100%; opacity: 0; background: linear-gradient(to right, rgba(0,0,0,.5), rgba(0,0,0,0) 45%); }
+
+/* Висячие строки: страница заполняется до низа, даже если на ней остаётся одна строка абзаца */
+#reader[data-hang="1"] .book { orphans: 1; widows: 1; }
+.flipfx .leaf .leaf { left: 0; }
