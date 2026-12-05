@@ -23,9 +23,10 @@
     <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></symbol>
     <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></symbol>
     <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M19 6h1M4 12h3M13 12h7M4 18h11M21 18h-1"/><circle cx="16" cy="6" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="18" r="2.2"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5l12 7.5-12 7.5z" fill="currentColor"/></symbol>
-    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
-    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M6 15l6-6 6 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
     <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5l-10 7 10 7zM5 5v14"/></symbol>
     <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14"/></symbol>
     <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/></symbol>
@@ -74,6 +75,7 @@
       <span id="st-clock"></span>
     </div>
   </div>
+  <div id="ribbon" hidden><svg viewBox="0 0 26 40"><path d="M0 0h26v40l-13-9L0 40z"/></svg></div>
   <div id="st-line"><i></i></div>
   <div id="dim"></div>
 
@@ -87,6 +89,13 @@
   </header>
 
   <footer id="bottombar" class="bar bottom">
+    <div class="findbar" id="findbar" hidden>
+      <input id="find-input" type="search" placeholder="Найти в книге" enterkeyhint="search" autocomplete="off" aria-label="Поиск по книге">
+      <span id="find-count"></span>
+      <button class="icon-btn" id="find-prev" aria-label="Предыдущее слово"><svg class="ic"><use href="#i-up"/></svg></button>
+      <button class="icon-btn" id="find-next" aria-label="Следующее слово"><svg class="ic"><use href="#i-down"/></svg></button>
+      <button class="icon-btn" id="find-close" aria-label="Закрыть поиск"><svg class="ic"><use href="#i-close"/></svg></button>
+    </div>
     <div class="seek">
       <span id="seek-label">0%</span>
       <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Положение в книге">
@@ -95,9 +104,7 @@
       <button class="icon-btn" id="b-prevch" aria-label="Предыдущая глава"><svg class="ic"><use href="#i-prev"/></svg></button>
       <button class="icon-btn" id="b-back" aria-label="Вернуться на прежнее место" hidden><svg class="ic"><use href="#i-undo"/></svg></button>
       <button class="icon-btn" id="b-profile" aria-label="Сменить профиль (день/ночь)"><svg class="ic"><use href="#i-sun"/></svg></button>
-      <button class="icon-btn" id="b-addbm" aria-label="Добавить закладку"><svg class="ic"><use href="#i-plus"/></svg></button>
-      <button class="icon-btn" id="b-tts" aria-label="Читать вслух"><svg class="ic"><use href="#i-play"/></svg></button>
-      <button class="icon-btn" id="b-ttsstop" aria-label="Остановить озвучку" hidden><svg class="ic"><use href="#i-stop"/></svg></button>
+      <button class="icon-btn" id="b-addbm" aria-label="Закладка на этой странице"><svg class="ic"><use href="#i-bookmark"/></svg></button>
       <button class="icon-btn" id="b-full" aria-label="Во весь экран" hidden><svg class="ic"><use href="#i-full"/></svg></button>
       <button class="icon-btn" id="b-nextch" aria-label="Следующая глава"><svg class="ic"><use href="#i-next"/></svg></button>
     </div>
@@ -109,6 +116,7 @@
   </aside>
 </section>
 
+<div id="panel-root"></div>
 <div id="dialog-root"></div>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="loading" hidden><div class="spinner"></div><span id="loading-text">Загрузка…</span></div>
