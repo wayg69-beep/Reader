@@ -479,3 +479,25 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 /* Висячие строки: страница заполняется до низа, даже если на ней остаётся одна строка абзаца */
 #reader[data-hang="1"] .book { orphans: 1; widows: 1; }
 .flipfx .leaf .leaf { left: 0; }
+
+/* листание: клоны не должны создавать собственные тяжёлые слои — иначе мерцание */
+.flipfx .book { will-change: auto !important; }
+.flipfx .ff { contain: paint; }
+.flipfx .base { left: 0; }
+
+/* поиск и сортировка в библиотеке */
+.lib-tools { display: flex; gap: 8px; margin: 12px 0 4px; }
+.lib-tools input { flex: 1; min-width: 0; font: inherit; padding: 11px 14px; border-radius: 14px; border: 1px solid var(--ui-line); background: var(--ui-card); color: var(--ui-fg); }
+.lib-tools select { font: inherit; padding: 10px 12px; border-radius: 14px; border: 1px solid var(--ui-line); background: var(--ui-card); color: var(--ui-fg); max-width: 44%; }
+.banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 12px 0 0; padding: 12px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, var(--ui-card)); border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); }
+.banner span { flex: 1 1 200px; }
+.banner .btn { padding: 8px 14px; }
+
+/* модалка выбора папки: отступы между текстом и кнопками */
+.sheet-body.pad p { margin: 0 0 14px; overflow-wrap: anywhere; }
+.sheet-body.pad .set-actions { padding: 4px 0 16px; gap: 10px; }
+.folder-list { display: grid; gap: 8px; margin-top: 4px; }
+.folder-list .chk span { overflow-wrap: anywhere; }
+.cf-actions { display: flex; gap: 8px; margin-top: 12px; }
+.cf-actions .mini-btn { flex: 1; }
+.mini-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600; }
