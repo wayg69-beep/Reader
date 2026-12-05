@@ -307,10 +307,27 @@ async function makeThumb(url) {
   }
 }
 
+const libView = { q: '', sort: prefs.get('libSort', 'recent') };
+const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+function sortBooks(list) {
+  const by = {
+    recent: (a, b) => (b.lastOpen || 0) - (a.lastOpen || 0),
+    title: (a, b) => collator.compare(a.title || a.name, b.title || b.name),
+    author: (a, b) => collator.compare(a.author || '\uffff', b.author || '\uffff') || collator.compare(a.title || '', b.title || ''),
+    added: (a, b) => (b.added || 0) - (a.added || 0),
+    progress: (a, b) => (b.percent || 0) - (a.percent || 0),
+  };
+  return [...list].sort(by[libView.sort] || by.recent);
+}
+
 async function renderLibrary() {
-  const list = await library.list();
+  const all = await library.list();
+  const q = libView.q.trim().toLowerCase();
+  const list = sortBooks(all).filter((r) => !q || `${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q));
+  $('#lib-tools').hidden = all.length === 0;
   const grid = $('#book-list');
   grid.replaceChildren();
+  if (all.length && !list.length) grid.append(el('div', { class: 'empty-note', style: 'grid-column:1/-1', text: 'Ничего не найдено' }));
   for (const rec of list) {
     const cover = el(
       'div',
@@ -342,8 +359,8 @@ async function renderLibrary() {
     );
     grid.append(el('div', { class: 'card' }, open, del));
   }
-  $('#empty').hidden = list.length > 0;
-  $('#recent-title').hidden = list.length === 0;
+  $('#empty').hidden = all.length > 0;
+  $('#recent-title').hidden = all.length === 0;
 }
 
 // ============================================================ открытие книг =====
@@ -436,6 +453,70 @@ async function importFiles(files) {
 
 // ---- папка с книгами (только в приложении Android): выбрать папку один раз и добавлять книги оттуда
 const BOOK_EXT = /\.(fb2|fb2\.zip|epub|txt|html?|zip)$/i;
+/** Добавляет в библиотеку файлы из выбранной папки. */
+async function addFolderFiles(chosen) {
+  showLoading('Добавляю книги…');
+  let added = 0;
+  let skipped = 0;
+  let failed = 0;
+  for (let i = 0; i < chosen.length; i++) {
+    $('#loading-text').textContent = `Добавляю ${i + 1} из ${chosen.length}: ${chosen[i].name}`;
+    try {
+      const data = await native.readFile(chosen[i].uri);
+      if (!data) throw new Error('read');
+      const r = await addToLibrary({ name: chosen[i].name, size: chosen[i].size }, data);
+      if (r.existed) skipped++;
+      else {
+        added++;
+        r.book.dispose?.();
+      }
+    } catch {
+      failed++;
+    }
+  }
+  hideLoading();
+  await renderLibrary();
+  checkFolder();
+  toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed ? `, не удалось: ${failed}` : ''}`, 4500);
+}
+
+/** При каждом заходе в приложение смотрим, не появились ли в выбранной папке новые книги. */
+let folderChecking = false;
+async function checkFolder() {
+  const banner = $('#folder-banner');
+  const cur = prefs.get('booksFolder', null);
+  if (!NATIVE || !cur || !readerEl.hidden || folderChecking) {
+    if (!cur) banner.hidden = true;
+    return;
+  }
+  folderChecking = true;
+  try {
+    const r = await native.listFolder(cur.uri);
+    if (!r?.files) return;
+    const known = await library.list();
+    const seen = new Set(prefs.get('folderSeen', []));
+    const fresh = r.files.filter(
+      (f) => BOOK_EXT.test(f.name) && !known.some((k) => k.name === f.name && k.size === f.size) && !seen.has(f.name + ':' + f.size),
+    );
+    if (!fresh.length) {
+      banner.hidden = true;
+      return;
+    }
+    banner.replaceChildren(
+      el('span', { text: `В папке «${cur.name}» новых книг: ${fresh.length}` }),
+      el('button', { class: 'btn primary', onclick: () => addFolderFiles(fresh) }, 'Добавить'),
+      el('button', { class: 'btn', onclick: () => openFolder() }, 'Выбрать…'),
+      el('button', { class: 'btn', onclick: () => {
+        prefs.set('folderSeen', [...seen, ...fresh.map((f) => f.name + ':' + f.size)]);
+        banner.hidden = true;
+      } }, 'Не сейчас'),
+    );
+    banner.hidden = false;
+  } finally {
+    folderChecking = false;
+  }
+}
+
 async function openFolder() {
   const sheet = openSheet({ title: 'Папка с книгами', pad: true });
   const body = sheet.body;
@@ -450,6 +531,7 @@ async function openFolder() {
           const r = await native.pickFolder();
           if (r?.uri) {
             prefs.set('booksFolder', { uri: r.uri, name: r.name || r.uri });
+            prefs.set('folderSeen', []);
             draw();
           }
         } }, iconEl('i-folder'), cur ? 'Выбрать другую папку…' : 'Выбрать папку…'),
@@ -483,28 +565,7 @@ async function openFolder() {
       const chosen = checks.filter((c) => c.input.checked).map((c) => c.f);
       if (!chosen.length) return;
       sheet.close();
-      showLoading('Добавляю книги…');
-      let added = 0;
-      let skipped = 0;
-      let failed = 0;
-      for (let i = 0; i < chosen.length; i++) {
-        $('#loading-text').textContent = `Добавляю ${i + 1} из ${chosen.length}: ${chosen[i].name}`;
-        try {
-          const data = await native.readFile(chosen[i].uri);
-          if (!data) throw new Error('read');
-          const r = await addToLibrary({ name: chosen[i].name, size: chosen[i].size }, data);
-          if (r.existed) skipped++;
-          else {
-            added++;
-            r.book.dispose?.();
-          }
-        } catch {
-          failed++;
-        }
-      }
-      hideLoading();
-      await renderLibrary();
-      toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed ? `, не удалось: ${failed}` : ''}`, 4500);
+      await addFolderFiles(chosen);
     } }, 'Добавить выбранные');
     body.append(
       el('p', { text: `Найдено книг: ${files.length}` }),
@@ -543,7 +604,7 @@ async function startReading(rec, book) {
   applyAll();
   $('#bar-title').textContent = book.title;
   $('#bar-author').textContent = book.author || '';
-  document.title = `${book.title} — AlReader`;
+  document.title = `${book.title} — FoReader`;
   setMenu(false);
   pushLayer(closeReader, 'reader');
   if (cfg.g.autoFull) setFullscreen(true);
@@ -576,12 +637,19 @@ function closeReader() {
   reader.close();
   readerEl.hidden = true;
   $('#library').hidden = false;
-  document.title = 'AlReader';
+  document.title = 'FoReader';
   document.querySelector('meta[name="theme-color"]').content = '#1c1c22';
   state.rec = state.book = null;
   $('#note').hidden = true;
   updateWakeLock();
   renderLibrary();
+}
+
+function setSeek(frac) {
+  const seek = $('#seek');
+  seek.value = Math.round(frac * 1000);
+  seek.style.setProperty('--p', frac * 100 + '%');
+  $('#seek-label').textContent = pct(frac);
 }
 
 function savePosition(pos, percent) {
@@ -590,10 +658,7 @@ function savePosition(pos, percent) {
   rec.pos = pos;
   rec.percent = percent;
   library.save(rec).catch(() => {});
-  if (!$('#seek').matches(':active')) {
-    $('#seek').value = Math.round(percent * 1000);
-    $('#seek-label').textContent = pct(percent);
-  }
+  if (!$('#seek').matches(':active')) setSeek(percent);
 }
 
 // ============================================================ панели и жесты =====
@@ -601,9 +666,7 @@ function setMenu(open) {
   state.menu = open;
   readerEl.dataset.menu = open ? 'open' : 'closed';
   if (open) {
-    const p = reader.percent();
-    $('#seek').value = Math.round(p * 1000);
-    $('#seek-label').textContent = pct(p);
+    setSeek(reader.percent());
   }
 }
 
@@ -728,7 +791,13 @@ function onTap({ fx, fy, y, h }) {
     $('#note').hidden = true;
     return;
   }
-  if (state.menu && !panels.left && !panels.right) return setMenu(false);
+  // пока открыта панель, тап по книге только закрывает её (обе, целиком)
+  if (panels.left || panels.right) {
+    panels.left?.close();
+    panels.right?.close();
+    return;
+  }
+  if (state.menu) return setMenu(false);
   const S = eff();
   if (S.status && cfg.g.statusTap !== 'zone') {
     const inStatus = S.stPos === 'bottom' ? h - y < S.stSize + 24 : y < S.stSize + 24;
@@ -988,7 +1057,7 @@ function openAbout() {
   const sheet = openSheet({ title: 'О программе', pad: true });
   sheet.body.classList.add('about');
   sheet.body.innerHTML = `
-    <p><b>AlReader Web</b> — веб-версия читалки AlReader на чистых HTML, CSS и JavaScript. Работает без интернета, книги хранятся прямо в браузере.</p>
+    <p><b>FoReader</b> — читалка книг на HTML, CSS и JavaScript по мотивам AlReader. Работает без интернета, книги хранятся в самом приложении.</p>
     <p><b>Форматы:</b> FB2, FB2.ZIP, EPUB, TXT (UTF-8, Windows-1251, CP866, KOI8-R), HTML, ZIP.</p>
     <p><b>Управление:</b></p>
     <ul>
@@ -1009,7 +1078,20 @@ $('#file-input').addEventListener('change', (e) => {
   const files = e.target.files;
   if (files.length) importFiles(files);
 });
-$('#btn-folder').addEventListener('click', openFolder);
+$('#btn-folder').addEventListener('click', () => openFolder());
+$('#lib-search').addEventListener('input', (e) => {
+  libView.q = e.target.value;
+  renderLibrary();
+});
+$('#lib-search').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') e.target.blur();
+});
+$('#lib-sort').value = libView.sort;
+$('#lib-sort').addEventListener('change', (e) => {
+  libView.sort = e.target.value;
+  prefs.set('libSort', libView.sort);
+  renderLibrary();
+});
 if (NATIVE) $('#btn-folder').hidden = false;
 
 $('#b-library').addEventListener('click', () => leaveReader());
@@ -1030,6 +1112,7 @@ $('#find-input').addEventListener('keydown', (e) => {
   clearTimeout(find.timer);
   if (find.q === $('#find-input').value.trim() && find.hits.length) gotoHit(find.idx + (e.shiftKey ? -1 : 1));
   else runFind();
+  e.target.blur(); // клавиатура прячется, фокус возвращается к тексту; кнопки ▲ ▼ листают совпадения
 });
 $('#b-prevch').addEventListener('click', () => reader.skipChapter(-1));
 $('#b-nextch').addEventListener('click', () => reader.skipChapter(1));
@@ -1039,7 +1122,10 @@ $('#note-close').addEventListener('click', () => ($('#note').hidden = true));
 $('#b-profile').addEventListener('click', nextProfile);
 
 const seek = $('#seek');
-seek.addEventListener('input', () => ($('#seek-label').textContent = pct(seek.value / 1000)));
+seek.addEventListener('input', () => {
+  $('#seek-label').textContent = pct(seek.value / 1000);
+  seek.style.setProperty('--p', seek.value / 10 + '%');
+});
 seek.addEventListener('change', () => reader.goPercent(seek.value / 1000));
 
 // Полноэкранный режим (в приложении — скрывает строку состояния и кнопки навигации)
@@ -1180,6 +1266,7 @@ const flush = () => {
 };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flush();
+  else checkFolder();
   updateWakeLock();
 });
 window.addEventListener('pagehide', flush);
@@ -1195,6 +1282,7 @@ if ('serviceWorker' in navigator && !window.Capacitor && location.protocol.start
   await loadUserFonts();
   applyAll();
   await renderLibrary();
+  checkFolder();
   if (library.inMemory) toast('Хранилище браузера недоступно: библиотека будет работать только до закрытия страницы', 5000);
   window.__alreader = { reader, state, cfg }; // удобно для отладки в консоли
 })();

@@ -140,6 +140,22 @@ export function colorField({ label, value, optional, fallback = '#808080', memKe
         } }, 'Авто'),
       );
     }
+    const actions = el('div', { class: 'cf-actions' },
+      el('button', { class: 'mini-btn', type: 'button', onclick: () => {
+        // отмена: возвращаем значение, которое было при открытии редактора
+        hex = startHex;
+        const rgb = hexToRgb(hex || fallback) || [128, 128, 128];
+        const n = rgbToHsv(...rgb);
+        hsv = { h: n.s > 0.02 && n.v > 0.02 ? n.h : hsv.h, s: n.s, v: n.v };
+        if (hex) memory.set(memKey, { hex, hsv: { ...hsv } });
+        else memory.delete(memKey);
+        paint();
+        if (hex) onChange?.(hex);
+        else onReset?.();
+        collapse();
+      } }, 'Отмена'),
+      el('button', { class: 'mini-btn primary', type: 'button', onclick: () => collapse() }, 'Готово'),
+    );
     const palette = el('div', { class: 'cf-palette' });
     for (const c of PALETTE) {
       palette.append(el('button', { type: 'button', class: 'cf-chip', 'data-c': c, style: `background:${c}`, 'aria-label': c, onclick: () => {
@@ -149,15 +165,22 @@ export function colorField({ label, value, optional, fallback = '#808080', memKe
         apply();
       } }));
     }
-    const ed = el('div', { class: 'cf-editor' }, sv, hue, el('div', { class: 'cf-line' }, input, ...buttons), palette);
+    const ed = el('div', { class: 'cf-editor' }, sv, hue, el('div', { class: 'cf-line' }, input, ...buttons), palette, actions);
     built = { sv, thumb, hue, input, palette, ed };
     root.append(ed);
     paint();
   }
 
+  let startHex = hex;
+  function collapse() {
+    built?.ed.classList.remove('open');
+    head.setAttribute('aria-expanded', 'false');
+    root.classList.remove('open');
+  }
   head.addEventListener('click', () => {
     if (!built) build();
     const open = !built.ed.classList.contains('open');
+    if (open) startHex = hex;
     built.ed.classList.toggle('open', open);
     head.setAttribute('aria-expanded', String(open));
     root.classList.toggle('open', open);

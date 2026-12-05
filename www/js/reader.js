@@ -133,6 +133,13 @@ export class Reader {
     const token = ++this._token;
     const html = await this.book.getChapter(ch);
     if (token !== this._token) return;
+    // для листания между главами запоминаем «снимок» текущей страницы до замены текста
+    let old = null;
+    if (opts.flip && this.s.mode !== 'scroll' && /^flip/.test(this.s.animation) && this.cols <= 2 && this.flow.firstChild) {
+      this._finishFx();
+      old = { src: this.flow.cloneNode(true), page: this.page };
+      old.src.removeAttribute('id');
+    }
     this.ch = ch;
     this._lastPos = null;
     this.flow.style.transition = 'none';
@@ -151,6 +158,10 @@ export class Reader {
     } else if (opts.pos) this.goPos(opts.pos);
     else this.goPage(0, false);
     this._changed(true);
+    if (old && this.cols <= 2) {
+      if (opts.flip === 'next') this._flipCore({ earlier: old, later: { src: this.flow, page: 0 }, fwd: true, final: null });
+      else this._flipCore({ earlier: { src: this.flow, page: this.page }, later: old, fwd: false, final: null });
+    }
   }
 
   async _imagesReady() {
@@ -315,11 +326,11 @@ export class Reader {
     this._finishFx();
     const from = this.page;
     const want = animate && from !== p ? this.s.animation : 'none';
-    if (want === 'flip' && Math.abs(p - from) === 1 && this._flip(from, p)) {
+    if (/^flip/.test(want) && Math.abs(p - from) === 1 && this._flip(from, p)) {
       this.page = p;
       return this._changed();
     }
-    const anim = want === 'flip' ? 'slide' : want;
+    const anim = /^flip/.test(want) ? 'slide' : want;
     this.flow.style.transition = anim === 'slide' ? 'transform .2s ease-out' : 'none';
     this.flow.style.transform = `translate3d(${-p * this.step}px,0,0)`;
     if (anim === 'fade') this.flow.animate?.([{ opacity: 0.1 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
@@ -329,39 +340,50 @@ export class Reader {
 
   _finishFx() {
     this._fx?.();
+    this.viewport.querySelectorAll(':scope > .flipfx').forEach((n) => n.remove());
+  }
+
+  _flip(from, to) {
+    if (this.cols > 2) return false;
+    const a = Math.min(from, to);
+    return this._flipCore({
+      earlier: { src: this.flow, page: a },
+      later: { src: this.flow, page: a + 1 },
+      fwd: to > from,
+      final: to,
+    });
   }
 
   /**
-   * Листание «как в книге» для одной и двух колонок.
+   * Листание «как в книге» для одной и двух колонок (и между главами).
    * Лист состоит из нескольких вертикальных полосок, вложенных друг в друга: каждая следующая повёрнута
    * чуть дальше предыдущей, поэтому страница изгибается дугой (в середине движения изгиб сильнее всего).
-   * Передняя сторона — страница a, обратная — страница b; для одной колонки обратная сторона — чистая бумага.
+   * Передняя сторона — «ранняя» страница, обратная — «поздняя»; для одной колонки обратная сторона — бумага.
+   * earlier/later: { src: элемент-источник, page }, fwd — листаем вперёд, final — страница живого текста после
+   * анимации (null — живой текст уже стоит как надо, например при смене главы).
    */
-  _flip(from, to) {
+  _flipCore({ earlier, later, fwd, final }) {
     const n = this.cols;
     if (n > 2 || !this.flow.animate) return false;
     const count = this.flow.getElementsByTagName('*').length;
     if (count > 7000) return false;
     const two = n === 2;
-    const a = Math.min(from, to);
-    const b = a + 1;
-    const fwd = to > from;
     const { pw, step, H } = this;
     const half = two ? pw / 2 : pw;
     // чем тяжелее глава, тем меньше полосок (каждая — копия текста): 1 полоска — плоский лист
-    let S = Math.min(8, Math.floor(30000 / (count * (two ? 2 : 1))));
-    if (S < 3) S = 1;
+    let S = Math.min(7, Math.floor(24000 / (count * (two ? 2 : 1))));
+    if (S < 3 || this.s.animation === 'flip1') S = 1;
     const w = half / S;
 
     const fx = document.createElement('div');
     fx.className = 'flipfx';
     fx.style.cssText = `width:${pw}px;height:${H}px;perspective:${Math.round(pw * 2.4)}px;perspective-origin:${two ? half : 0}px 50%`;
-    const clone = (page, offset) => {
-      const c = this.flow.cloneNode(true);
+    const clone = (side, offset) => {
+      const c = side.src.cloneNode(true);
       c.removeAttribute('id');
       c.classList.add('clone');
       c.style.transition = 'none';
-      c.style.transform = `translate3d(${-(page * step + offset)}px,0,0)`;
+      c.style.transform = `translate3d(${-(side.page * step + offset)}px,0,0)`;
       return c;
     };
     const mk = (cls, width, content) => {
@@ -381,8 +403,8 @@ export class Reader {
       const strip = document.createElement('div');
       strip.className = 'leaf';
       strip.style.cssText = `left:${k === 0 ? (two ? half : 0) : w}px;width:${w}px`;
-      const front = mk('front', w + 1, clone(a, (two ? half : 0) + k * w));
-      const back = two ? mk('back', w + 1, clone(b, half - (k + 1) * w)) : mk('back paper', w + 1, null);
+      const front = mk('front', w + 1, clone(earlier, (two ? half : 0) + k * w));
+      const back = two ? mk('back', w + 1, clone(later, half - (k + 1) * w)) : mk('back paper', w + 1, null);
       strip.append(front, back);
       parent.append(strip);
       strips.push({ strip, front: front.lastChild, back: back.lastChild });
@@ -391,16 +413,17 @@ export class Reader {
     const cast = document.createElement('div');
     cast.className = 'cast';
     cast.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
-    let oldLeft = null;
-    if (two) {
-      oldLeft = mk('oldleft', half, clone(a, 0));
-      fx.prepend(oldLeft);
+    fx.prepend(cast);
+    if (two) fx.prepend(mk('oldleft', half, clone(earlier, 0)));
+    // подложка — «поздний» разворот: либо живой текст, либо его снимок (если живой уже другой главы)
+    if (later.src === this.flow) {
+      this.flow.style.transition = 'none';
+      this.flow.style.transform = `translate3d(${-later.page * step}px,0,0)`;
+    } else {
+      const base = mk('base', pw, clone(later, 0));
+      base.style.left = '0';
+      fx.prepend(base);
     }
-    fx.insertBefore(cast, strips[0].strip);
-
-    // подложка — разворот b, он открывается из-под листа
-    this.flow.style.transition = 'none';
-    this.flow.style.transform = `translate3d(${-b * step}px,0,0)`;
     this.viewport.append(fx);
 
     const BEND = 46; // максимальный изгиб, градусов
@@ -409,6 +432,7 @@ export class Reader {
     const t0 = performance.now();
     let raf = 0;
     let done = false;
+    const oldLeftSh = two ? fx.querySelector('.oldleft .sh') : null;
     const frame = (p) => {
       const deg = 180 * p;
       const bend = BEND * Math.sin(Math.PI * p);
@@ -421,7 +445,7 @@ export class Reader {
         st.strip.style.transform = `rotateY(${-(k === 0 ? abs : per)}deg)`;
       });
       // тень плавно меняется вдоль всего изгиба: на стыках полосок значения совпадают
-      const shade = (deg_) => 0.5 * Math.abs(Math.sin((deg_ * Math.PI) / 180));
+      const shade = (d) => 0.5 * Math.abs(Math.sin((d * Math.PI) / 180));
       const J = [shade(A[0]), ...A.slice(1).map((v, k) => shade((v + A[k]) / 2)), shade(A[S - 1])];
       strips.forEach((st, k) => {
         const c0 = `rgba(0,0,0,${J[k].toFixed(3)})`;
@@ -430,15 +454,16 @@ export class Reader {
         st.back.style.background = `linear-gradient(to left,${c0},${c1})`;
       });
       cast.style.opacity = (0.75 * Math.sin(Math.PI * p)).toFixed(3);
-      if (oldLeft) oldLeft.lastChild.style.opacity = (p > 0.5 ? 0.5 * Math.pow((p - 0.5) * 2, 2) : 0).toFixed(3);
+      if (oldLeftSh) oldLeftSh.style.opacity = (p > 0.5 ? 0.5 * Math.pow((p - 0.5) * 2, 2) : 0).toFixed(3);
     };
     const finish = () => {
       if (done) return;
       done = true;
       cancelAnimationFrame(raf);
       this._fx = null;
-      fx.remove();
-      this.flow.style.transform = `translate3d(${-to * step}px,0,0)`;
+      if (final != null) this.flow.style.transform = `translate3d(${-final * step}px,0,0)`;
+      // убираем лист на следующем кадре, когда живой текст уже нарисован, — без мерцания
+      requestAnimationFrame(() => fx.remove());
     };
     const tick = (now) => {
       const u = Math.min(1, (now - t0) / DUR);
@@ -496,7 +521,7 @@ export class Reader {
       return this.ch > 0 ? this.showChapter(this.ch - 1, { atEnd: true }) : this.cb.toast('Начало книги');
     }
     if (this.page > 0) return this.goPage(this.page - 1);
-    if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true });
+    if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true, flip: 'prev' });
     this.cb.toast('Начало книги');
   }
 
@@ -510,13 +535,13 @@ export class Reader {
     const target = this.page + n;
     if (target >= 0 && target < this.pages) return this.goPage(target);
     if (n > 0) return this.nextChapter();
-    if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true });
+    if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true, flip: 'prev' });
     return this.goPage(0);
   }
 
   async nextChapter() {
     if (this.ch < this.book.chapters.length - 1) {
-      await this.showChapter(this.ch + 1, {});
+      await this.showChapter(this.ch + 1, { flip: 'next' });
       return true;
     }
     this.cb.toast('Конец книги');
@@ -527,7 +552,7 @@ export class Reader {
     if (dir > 0) return this.nextChapter();
     const atStart = this.s.mode === 'scroll' ? this.viewport.scrollTop < 4 : this.page === 0;
     if (!atStart) return this.goPage(0);
-    if (this.ch > 0) return this.showChapter(this.ch - 1, {});
+    if (this.ch > 0) return this.showChapter(this.ch - 1, { flip: 'prev' });
   }
 
   async goPercent(f) {
