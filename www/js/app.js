@@ -24,6 +24,7 @@ const reader = new Reader({
   onToast: (msg) => toast(msg),
   onHistory: (n) => ($('#b-back').hidden = n === 0),
   onPage: () => updateBookmarkUi(),
+  onOpenUrl: (u) => openExternal(u),
 });
 // ============================================================ утилиты UI =====
 let toastTimer;
@@ -164,6 +165,11 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
   panels[side] = handle;
   pushLayer(remove, 'panel', () => handle.onBack?.() === true);
   return handle;
+}
+
+function openExternal(url) {
+  if (NATIVE) native.openUrl(url);
+  else window.open(url, '_blank', 'noopener');
 }
 
 function iconEl(id) {

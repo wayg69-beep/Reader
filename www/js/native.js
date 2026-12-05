@@ -64,6 +64,9 @@ export async function saveTextFile(name, mime, text) {
   return true;
 }
 
+/** Открыть адрес во внешнем браузере. */
+export const openUrl = (url) => call('openUrl', { url });
+
 /** Выбор папки (системный диалог). Возвращает { uri, name } или null. */
 export async function pickFolder() {
   const r = await call('pickFolder');

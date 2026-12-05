@@ -15,6 +15,7 @@ export class Reader {
       position: o.onPosition || (() => {}),
       tap: o.onTap || (() => {}),
       note: o.onNote || (() => {}),
+      openUrl: o.onOpenUrl || ((u) => window.open(u, '_blank', 'noopener')),
       toast: o.onToast || (() => {}),
       history: o.onHistory || (() => {}),
       chapter: o.onChapter || (() => {}),
@@ -125,6 +126,7 @@ export class Reader {
     this.book?.dispose?.();
     this.book = null;
     this._finishFx();
+    this._dropCover();
     this.flow.innerHTML = '';
     this.blocks = [];
   }
@@ -139,16 +141,26 @@ export class Reader {
       this._finishFx();
       old = { src: this.flow.cloneNode(true), page: this.page };
       old.src.removeAttribute('id');
+      // старая страница остаётся на экране «снимком», пока грузится и вёрстается новая глава, —
+      // иначе на кадр мелькает начало следующей главы
+      this._dropCover();
+      const cover = document.createElement('div');
+      cover.className = 'flipcover';
+      cover.style.cssText = `width:${this.pw}px;height:${this.H}px`;
+      cover.append(old.src);
+      this.viewport.append(cover);
+      this._cover = cover;
     }
     this.ch = ch;
     this._lastPos = null;
     this.flow.style.transition = 'none';
     this.flow.innerHTML = html;
+    linkify(this.flow);
     this.blocks = collectBlocks(this.flow);
     this.blocks.forEach((b, i) => (b.dataset.b = i));
     this._measure();
     await this._imagesReady();
-    if (token !== this._token) return;
+    if (token !== this._token) return this._dropCover();
     this._paginate();
     this._paintHits();
     this.cb.chapter(ch);
@@ -158,10 +170,19 @@ export class Reader {
     } else if (opts.pos) this.goPos(opts.pos);
     else this.goPage(0, false);
     this._changed(true);
-    if (old && this.cols <= 2) {
-      if (opts.flip === 'next') this._flipCore({ earlier: old, later: { src: this.flow, page: 0 }, fwd: true, final: null });
-      else this._flipCore({ earlier: { src: this.flow, page: this.page }, later: old, fwd: false, final: null });
+    if (old) {
+      const ok =
+        this.cols <= 2 &&
+        (opts.flip === 'next'
+          ? this._flipCore({ earlier: old, later: { src: this.flow, page: 0 }, fwd: true, final: null })
+          : this._flipCore({ earlier: { src: this.flow, page: this.page }, later: old, fwd: false, final: null }));
+      if (!ok) this._dropCover();
     }
+  }
+
+  _dropCover() {
+    this._cover?.remove();
+    this._cover = null;
   }
 
   async _imagesReady() {
@@ -416,15 +437,26 @@ export class Reader {
     fx.prepend(cast);
     if (two) fx.prepend(mk('oldleft', half, clone(earlier, 0)));
     // подложка — «поздний» разворот: либо живой текст, либо его снимок (если живой уже другой главы)
+    let revealLive = null;
     if (later.src === this.flow) {
+      // живой текст переключаем на «поздний» разворот только после того, как лист уже нарисован
+      // (он целиком закрывает прежний разворот), иначе на кадр мелькает новая страница
       this.flow.style.transition = 'none';
-      this.flow.style.transform = `translate3d(${-later.page * step}px,0,0)`;
+      revealLive = () => (this.flow.style.transform = `translate3d(${-later.page * step}px,0,0)`);
     } else {
       const base = mk('base', pw, clone(later, 0));
       base.style.left = '0';
       fx.prepend(base);
     }
     this.viewport.append(fx);
+    // два кадра на прорисовку листа, затем открываем то, что под ним
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (done) return;
+        revealLive?.();
+        this._dropCover();
+      }),
+    );
 
     const BEND = 46; // максимальный изгиб, градусов
     const DUR = 560;
@@ -461,7 +493,9 @@ export class Reader {
       done = true;
       cancelAnimationFrame(raf);
       this._fx = null;
+      if (revealLive && final == null) revealLive();
       if (final != null) this.flow.style.transform = `translate3d(${-final * step}px,0,0)`;
+      this._dropCover();
       // убираем лист на следующем кадре, когда живой текст уже нарисован, — без мерцания
       requestAnimationFrame(() => fx.remove());
     };
@@ -761,7 +795,13 @@ export class Reader {
           e.preventDefault();
           return this._followLink(a);
         }
-        return; // внешние ссылки открываются сами
+        // внешняя ссылка: открываем в браузере телефона, а не в окне самой читалки
+        const href = a.getAttribute('href') || '';
+        if (/^(https?:|mailto:|tel:)/i.test(href)) {
+          e.preventDefault();
+          this.cb.openUrl(href);
+        }
+        return;
       }
       const sel = getSelection();
       if (sel && !sel.isCollapsed && sel.toString().trim()) return;
@@ -792,6 +832,41 @@ export class Reader {
     } catch (err) {
       this.cb.toast('Не удалось перейти по ссылке');
     }
+  }
+}
+
+/** Превращает адреса в тексте (https://…, www.…) в ссылки; текст остаётся прежним, поэтому позиции не сдвигаются. */
+const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"«»]+/gi;
+function linkify(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+    acceptNode: (n) => (!/(https?:\/\/|www\.)/i.test(n.nodeValue) || n.parentElement?.closest('a') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const text = node.nodeValue;
+    const frag = document.createDocumentFragment();
+    let last = 0;
+    URL_RE.lastIndex = 0;
+    let m;
+    while ((m = URL_RE.exec(text))) {
+      let url = m[0];
+      // знаки препинания в конце — не часть адреса
+      const trim = url.match(/[.,;:!?)\]}'…]+$/);
+      if (trim) url = url.slice(0, -trim[0].length);
+      if (url.length < 8) continue;
+      if (m.index > last) frag.append(text.slice(last, m.index));
+      const a = document.createElement('a');
+      a.className = 'ext';
+      a.href = /^www\./i.test(url) ? 'https://' + url : url;
+      a.textContent = url;
+      frag.append(a);
+      last = m.index + url.length;
+      URL_RE.lastIndex = last;
+    }
+    if (last === 0) continue;
+    if (last < text.length) frag.append(text.slice(last));
+    node.replaceWith(frag);
   }
 }
 
