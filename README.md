@@ -1,4 +1,4 @@
-# AlReader Web
+# FoReader
 
 Веб-версия читалки AlReader, переписанная на чистых **HTML + CSS + JavaScript** (без фреймворков и сборщиков).
 Умеет упаковываться в Android-приложение (APK) через Capacitor прямо в GitHub Actions.

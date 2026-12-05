@@ -1,6 +1,6 @@
 {
   "appId": "com.alreader.webreader",
-  "appName": "AlReader",
+  "appName": "FoReader",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
