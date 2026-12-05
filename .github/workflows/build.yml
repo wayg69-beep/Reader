@@ -60,7 +60,176 @@ jobs:
         run: |
           PKG_DIR="android/app/src/main/java/com/alreader/webreader"
           mkdir -p "$PKG_DIR"
-          cp native/ReaderNativePlugin.java native/MainActivity.java "$PKG_DIR/"
+          cat << 'EOF' > "$PKG_DIR/ReaderNativePlugin.java"
+          package com.alreader.webreader;
+
+          import android.app.Activity;
+          import android.content.ContentResolver;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.provider.Settings;
+          import android.util.Base64;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import androidx.activity.result.ActivityResult;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.ActivityCallback;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import java.io.OutputStream;
+
+          /**
+           * Нативные функции читалки:
+           *  - яркость окна (как жест яркости в обычных читалках; системная яркость не меняется);
+           *  - полный экран (скрытие строки состояния и кнопок навигации);
+           *  - сохранение файла через системный диалог «Сохранить как» (резервная копия настроек).
+           */
+          @CapacitorPlugin(name = "ReaderNative")
+          public class ReaderNativePlugin extends Plugin {
+
+              // value: 0.01..1 — яркость окна, отрицательное — вернуть системную
+              @PluginMethod
+              public void setBrightness(PluginCall call) {
+                  final Double v = call.getDouble("value", -1.0);
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      Window w = a.getWindow();
+                      WindowManager.LayoutParams lp = w.getAttributes();
+                      if (v == null || v < 0) lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                      else lp.screenBrightness = (float) Math.max(0.01, Math.min(1.0, v));
+                      w.setAttributes(lp);
+                      call.resolve();
+                  });
+              }
+
+              // Текущая яркость 0..1: окно, а если не задана — системная
+              @PluginMethod
+              public void getBrightness(PluginCall call) {
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      float b = a.getWindow().getAttributes().screenBrightness;
+                      if (b < 0) {
+                          try {
+                              ContentResolver cr = a.getContentResolver();
+                              b = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS) / 255f;
+                          } catch (Exception e) {
+                              b = 0.5f;
+                          }
+                      }
+                      JSObject r = new JSObject();
+                      r.put("value", Math.max(0.01f, Math.min(1f, b)));
+                      call.resolve(r);
+                  });
+              }
+
+              @PluginMethod
+              public void setFullscreen(PluginCall call) {
+                  final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      try {
+                          WindowInsetsControllerCompat c = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
+                          if (c != null) {
+                              int bars = WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars();
+                              if (on) {
+                                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                                  c.hide(bars);
+                              } else {
+                                  c.show(bars);
+                              }
+                          }
+                          call.resolve();
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  });
+              }
+
+              // name, mime, data (base64) -> системный диалог «Сохранить как…»
+              @PluginMethod
+              public void saveFile(PluginCall call) {
+                  String name = call.getString("name", "settings.json");
+                  String mime = call.getString("mime", "application/json");
+                  if (call.getString("data") == null) { call.reject("no data"); return; }
+                  Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType(mime);
+                  intent.putExtra(Intent.EXTRA_TITLE, name);
+                  startActivityForResult(call, intent, "saveFileResult");
+              }
+
+              @ActivityCallback
+              private void saveFileResult(PluginCall call, ActivityResult result) {
+                  if (call == null) return;
+                  JSObject r = new JSObject();
+                  if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+                      r.put("saved", false);
+                      call.resolve(r);
+                      return;
+                  }
+                  Uri uri = result.getData().getData();
+                  try {
+                      byte[] bytes = Base64.decode(call.getString("data"), Base64.DEFAULT);
+                      try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                          if (out == null) throw new Exception("не удалось открыть файл для записи");
+                          out.write(bytes);
+                      }
+                      r.put("saved", true);
+                      call.resolve(r);
+                  } catch (Exception e) {
+                      call.reject(e.getMessage());
+                  }
+              }
+          }
+          EOF
+          cat << 'EOF' > "$PKG_DIR/MainActivity.java"
+          package com.alreader.webreader;
+
+          import android.os.Bundle;
+          import androidx.activity.OnBackPressedCallback;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+              @Override
+              public void onCreate(Bundle savedInstanceState) {
+                  registerPlugin(ReaderNativePlugin.class);
+                  super.onCreate(savedInstanceState);
+
+                  // Жест «назад»: сначала спрашиваем страницу (закрыть панель / выйти из книги в список).
+                  // Если страница ничего не закрыла (мы уже в списке книг) — обычное поведение, выход из приложения.
+                  getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+                      @Override
+                      public void handleOnBackPressed() {
+                          if (bridge == null || bridge.getWebView() == null) { passThrough(); return; }
+                          final OnBackPressedCallback self = this;
+                          bridge.getWebView().evaluateJavascript(
+                              "(function(){try{return window.__alBack?window.__alBack():false}catch(e){return false}})()",
+                              value -> {
+                                  if (!"true".equals(value)) {
+                                      self.setEnabled(false);
+                                      getOnBackPressedDispatcher().onBackPressed();
+                                      self.setEnabled(true);
+                                  }
+                              });
+                      }
+
+                      private void passThrough() {
+                          setEnabled(false);
+                          getOnBackPressedDispatcher().onBackPressed();
+                          setEnabled(true);
+                      }
+                  });
+              }
+          }
+          EOF
           ls -la "$PKG_DIR"
       - name: Fixed signing key and version number
         run: |
