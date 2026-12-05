@@ -56,6 +56,14 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: Fixed signing key and version number
+        run: |
+          # Постоянный ключ подписи: новые сборки ставятся ПОВЕРХ старой без удаления приложения
+          mkdir -p ~/.android
+          cp keystore/debug.keystore ~/.android/debug.keystore
+          # Растущий номер версии (Android не даёт «понизить» версию)
+          sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
+          grep -n -E "versionCode|versionName" android/app/build.gradle
       - name: Build APK
         working-directory: android
         run: |
