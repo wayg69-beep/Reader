@@ -1,6 +1,6 @@
 {
-  "name": "AlReader Web",
-  "short_name": "AlReader",
+  "name": "FoReader",
+  "short_name": "FoReader",
   "description": "Читалка FB2, EPUB, TXT и HTML",
   "lang": "ru",
   "start_url": "./",

@@ -7,7 +7,7 @@
   <meta name="color-scheme" content="light dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <title>AlReader</title>
+  <title>FoReader</title>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">
@@ -45,7 +45,7 @@
 <!-- Библиотека -->
 <main id="library">
   <header class="lib-head">
-    <h1><svg class="ic lg"><use href="#i-book"/></svg> AlReader</h1>
+    <h1><svg class="ic lg"><use href="#i-book"/></svg> FoReader</h1>
     <div class="lib-actions">
       <button id="btn-open" class="btn primary"><svg class="ic"><use href="#i-folder"/></svg><span>Открыть книгу</span></button>
       <button id="btn-folder" class="btn" hidden><svg class="ic"><use href="#i-folder"/></svg><span>Папка</span></button>
@@ -53,7 +53,18 @@
     </div>
   </header>
 
-  <h2 class="lib-sub" id="recent-title" hidden>Недавние</h2>
+  <div id="folder-banner" class="banner" hidden></div>
+  <div class="lib-tools" id="lib-tools" hidden>
+    <input id="lib-search" type="search" placeholder="Поиск по книгам" enterkeyhint="search" autocomplete="off" aria-label="Поиск по книгам">
+    <select id="lib-sort" aria-label="Сортировка">
+      <option value="recent">Недавние</option>
+      <option value="title">По названию</option>
+      <option value="author">По автору</option>
+      <option value="added">По дате добавления</option>
+      <option value="progress">По прочитанному</option>
+    </select>
+  </div>
+  <h2 class="lib-sub" id="recent-title" hidden>Книги</h2>
   <div id="book-list" class="grid"></div>
 
   <div id="empty" class="empty" hidden>
