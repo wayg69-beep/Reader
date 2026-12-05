@@ -47,13 +47,19 @@ const hideLoading = () => ($('#loading').hidden = true);
  */
 const NATIVE = native.isNative();
 const layers = [];
-function pushLayer(onClose, kind = '') {
-  layers.push({ close: onClose, kind });
+function pushLayer(onClose, kind = '', intercept = null) {
+  layers.push({ close: onClose, kind, intercept });
   if (!NATIVE) history.pushState({ layer: layers.length }, '');
 }
 function popLayer() {
-  const l = layers.pop();
-  if (l) l.close();
+  const top = layers.at(-1);
+  // подраздел настроек: «назад» возвращает на уровень выше, а не закрывает панель
+  if (top?.intercept?.()) {
+    if (!NATIVE) history.pushState({ layer: layers.length }, '');
+    return;
+  }
+  layers.pop();
+  top?.close();
 }
 function closeTopLayer() {
   if (!layers.length) return;
@@ -138,11 +144,12 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     close: () => {
       if (closed) return;
       const i = layers.findIndex((l) => l.close === remove);
-      if (i === layers.length - 1) closeTopLayer();
-      else if (i >= 0) {
-        layers.splice(i, 1);
+      if (i >= 0) layers[i].intercept = null; // закрываем целиком, без шага «назад» по подразделам
+      if (i >= 0 && i === layers.length - 1) closeTopLayer();
+      else {
+        if (i >= 0) layers.splice(i, 1);
         remove();
-      } else remove();
+      }
     },
     setTitle: (t) => (titleEl.textContent = t),
   };
@@ -155,7 +162,7 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     onClose?.();
   };
   panels[side] = handle;
-  pushLayer(remove, 'panel');
+  pushLayer(remove, 'panel', () => handle.onBack?.() === true);
   return handle;
 }
 
@@ -203,14 +210,17 @@ function releaseBrightness() {
 
 let commitTimer;
 function commit() {
-  clearTimeout(commitTimer);
+  // не «откладываем» при каждом движении, а применяем не чаще раза в ~50 мс — цвет меняется прямо под пальцем
+  if (commitTimer) return;
   commitTimer = setTimeout(() => {
+    commitTimer = 0;
     cfg.save();
     applyAll();
-  }, 90);
+  }, 50);
 }
 function commitNow() {
   clearTimeout(commitTimer);
+  commitTimer = 0;
   cfg.save();
   applyAll();
 }
@@ -345,45 +355,165 @@ function pickFile() {
   input.click();
 }
 
+/** Разбирает книгу и кладёт её в библиотеку. Возвращает { rec, book } или { id, existed: true }. */
+async function addToLibrary(file, buffer) {
+  const buf = buffer || (await file.arrayBuffer());
+  const id = await hashBuffer(buf);
+  if (await library.get(id)) return { id, existed: true };
+  const book = await parseBook(file.name, buf);
+  const rec = {
+    id,
+    name: file.name,
+    title: book.title,
+    author: book.author,
+    format: book.format,
+    size: file.size ?? buf.byteLength,
+    added: Date.now(),
+    lastOpen: Date.now(),
+    pos: null,
+    percent: 0,
+    bookmarks: [],
+    thumb: await makeThumb(book.cover),
+  };
+  let saved = true;
+  try {
+    await library.putFile(id, new Blob([buf]));
+    await library.save(rec);
+  } catch {
+    saved = false;
+  }
+  return { rec, book, saved };
+}
+
 async function importFile(file) {
   if (!readerEl.hidden) return toast('Сначала вернитесь в библиотеку');
   showLoading(`Открываю «${file.name}»…`);
   try {
-    const buf = await file.arrayBuffer();
-    const id = await hashBuffer(buf);
-    const existing = await library.get(id);
-    if (existing) {
+    const r = await addToLibrary(file);
+    if (r.existed) {
       hideLoading();
-      return openBook(id);
+      return openBook(r.id);
     }
-    const book = await parseBook(file.name, buf);
-    const rec = {
-      id,
-      name: file.name,
-      title: book.title,
-      author: book.author,
-      format: book.format,
-      size: file.size,
-      added: Date.now(),
-      lastOpen: Date.now(),
-      pos: null,
-      percent: 0,
-      bookmarks: [],
-      thumb: await makeThumb(book.cover),
-    };
-    try {
-      await library.putFile(id, new Blob([buf]));
-      await library.save(rec);
-    } catch {
-      toast('Не удалось сохранить книгу в библиотеке — её можно читать, но без закладки в списке');
-    }
-    await startReading(rec, book);
+    if (!r.saved) toast('Не удалось сохранить книгу в библиотеке — её можно читать, но без закладки в списке');
+    await startReading(r.rec, r.book);
   } catch (e) {
     console.error(e);
     toast(e.message || 'Не удалось открыть файл', 4500);
   } finally {
     hideLoading();
   }
+}
+
+/** Несколько файлов сразу: все добавляются в библиотеку; если файл один — он открывается. */
+async function importFiles(files) {
+  files = [...files];
+  if (files.length === 1) return importFile(files[0]);
+  if (!readerEl.hidden) return toast('Сначала вернитесь в библиотеку');
+  let added = 0;
+  let skipped = 0;
+  const failed = [];
+  showLoading('Добавляю книги…');
+  try {
+    for (let i = 0; i < files.length; i++) {
+      $('#loading-text').textContent = `Добавляю ${i + 1} из ${files.length}: ${files[i].name}`;
+      try {
+        const r = await addToLibrary(files[i]);
+        if (r.existed) skipped++;
+        else {
+          added++;
+          r.book.dispose?.();
+        }
+      } catch (e) {
+        failed.push(files[i].name);
+      }
+    }
+  } finally {
+    hideLoading();
+  }
+  await renderLibrary();
+  toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed.length ? `, не удалось: ${failed.length}` : ''}`, 4500);
+}
+
+// ---- папка с книгами (только в приложении Android): выбрать папку один раз и добавлять книги оттуда
+const BOOK_EXT = /\.(fb2|fb2\.zip|epub|txt|html?|zip)$/i;
+async function openFolder() {
+  const sheet = openSheet({ title: 'Папка с книгами', pad: true });
+  const body = sheet.body;
+  const folder = prefs.get('booksFolder', null);
+  const draw = async () => {
+    body.replaceChildren();
+    const cur = prefs.get('booksFolder', null);
+    body.append(
+      el('p', { text: cur ? `Папка: ${cur.name}` : 'Папка не выбрана. Выберите папку, где у вас лежат книги — приложение запомнит её.' }),
+      el('div', { class: 'set-actions tight' },
+        el('button', { class: 'btn primary', onclick: async () => {
+          const r = await native.pickFolder();
+          if (r?.uri) {
+            prefs.set('booksFolder', { uri: r.uri, name: r.name || r.uri });
+            draw();
+          }
+        } }, iconEl('i-folder'), cur ? 'Выбрать другую папку…' : 'Выбрать папку…'),
+        cur ? el('button', { class: 'btn', onclick: () => scan(cur) }, 'Показать книги из папки') : null,
+      ),
+    );
+  };
+  async function scan(cur) {
+    body.replaceChildren(el('p', { text: 'Ищу книги…' }));
+    const r = await native.listFolder(cur.uri);
+    if (!r || !r.files) {
+      body.replaceChildren(el('p', { text: 'Не удалось прочитать папку. Выберите её заново.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+      return;
+    }
+    const known = await library.list();
+    const has = (f) => known.some((k) => k.name === f.name && k.size === f.size);
+    const files = r.files.filter((f) => BOOK_EXT.test(f.name));
+    body.replaceChildren();
+    if (!files.length) {
+      body.append(el('p', { text: 'В папке нет книг подходящих форматов.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+      return;
+    }
+    const checks = [];
+    const list = el('div', { class: 'folder-list' });
+    for (const f of files) {
+      const input = el('input', { type: 'checkbox', checked: !has(f) });
+      checks.push({ f, input });
+      list.append(el('label', { class: 'chk' }, input, el('span', { text: f.name + (has(f) ? ' (уже в библиотеке)' : '') })));
+    }
+    const addBtn = el('button', { class: 'btn primary', onclick: async () => {
+      const chosen = checks.filter((c) => c.input.checked).map((c) => c.f);
+      if (!chosen.length) return;
+      sheet.close();
+      showLoading('Добавляю книги…');
+      let added = 0;
+      let skipped = 0;
+      let failed = 0;
+      for (let i = 0; i < chosen.length; i++) {
+        $('#loading-text').textContent = `Добавляю ${i + 1} из ${chosen.length}: ${chosen[i].name}`;
+        try {
+          const data = await native.readFile(chosen[i].uri);
+          if (!data) throw new Error('read');
+          const r = await addToLibrary({ name: chosen[i].name, size: chosen[i].size }, data);
+          if (r.existed) skipped++;
+          else {
+            added++;
+            r.book.dispose?.();
+          }
+        } catch {
+          failed++;
+        }
+      }
+      hideLoading();
+      await renderLibrary();
+      toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed ? `, не удалось: ${failed}` : ''}`, 4500);
+    } }, 'Добавить выбранные');
+    body.append(
+      el('p', { text: `Найдено книг: ${files.length}` }),
+      el('div', { class: 'set-actions tight' }, addBtn, el('button', { class: 'btn', onclick: () => checks.forEach((c) => (c.input.checked = true)) }, 'Выбрать все'), el('button', { class: 'btn', onclick: draw }, 'Назад')),
+      list,
+    );
+  }
+  await draw();
+  if (folder) scan(folder);
 }
 
 async function openBook(id) {
@@ -424,8 +554,8 @@ async function startReading(rec, book) {
 
 function leaveReader() {
   while (layers.length) {
-    const top = layers.at(-1);
-    popLayer();
+    const top = layers.pop();
+    top.close();
     if (top.kind === 'reader') break;
   }
 }
@@ -543,9 +673,38 @@ async function stepBright(delta) {
 }
 const currentBright = currentBrightness;
 
+// ---- безопасные зоны (вырезы, строка состояния): запоминаем их в обычном режиме и держим такими же в полном экране,
+// чтобы текст стоял на том же месте независимо от того, видна ли строка состояния
+const insets = prefs.get('insets', {});
+const insetKey = () => (innerWidth > innerHeight ? 'l' : 'p');
+function applyInsets() {
+  const v = insets[insetKey()];
+  for (const side of ['top', 'bottom', 'left', 'right']) {
+    if (v) document.documentElement.style.setProperty('--sa-' + side, v[side] + 'px');
+    else document.documentElement.style.removeProperty('--sa-' + side);
+  }
+}
+function measureInsets() {
+  if (state.full) return;
+  const probe = el('div', { style: 'position:fixed;left:0;top:0;width:0;height:0;visibility:hidden;pointer-events:none;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)' });
+  document.body.append(probe);
+  const cs = getComputedStyle(probe);
+  const v = { top: parseFloat(cs.paddingTop) || 0, right: parseFloat(cs.paddingRight) || 0, bottom: parseFloat(cs.paddingBottom) || 0, left: parseFloat(cs.paddingLeft) || 0 };
+  probe.remove();
+  insets[insetKey()] = v;
+  prefs.set('insets', insets);
+  applyInsets();
+}
+window.addEventListener('resize', () => (state.full ? applyInsets() : measureInsets()));
+
 // ---- полный экран
 async function setFullscreen(on) {
+  if (on) {
+    // 1) запомнить зоны, пока строка состояния ещё видна; в полном экране они остаются прежними
+    measureInsets();
+  }
   state.full = on;
+  if (!on) setTimeout(measureInsets, 600);
   if (NATIVE) await native.setFullscreen(on);
   else if (document.fullscreenEnabled) {
     if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
@@ -569,7 +728,7 @@ function onTap({ fx, fy, y, h }) {
     $('#note').hidden = true;
     return;
   }
-  if (state.menu) return setMenu(false);
+  if (state.menu && !panels.left && !panels.right) return setMenu(false);
   const S = eff();
   if (S.status && cfg.g.statusTap !== 'zone') {
     const inStatus = S.stPos === 'bottom' ? h - y < S.stSize + 24 : y < S.stSize + 24;
@@ -847,9 +1006,11 @@ document.addEventListener('click', (e) => {
 });
 $('#btn-about').addEventListener('click', openAbout);
 $('#file-input').addEventListener('change', (e) => {
-  const f = e.target.files[0];
-  if (f) importFile(f);
+  const files = e.target.files;
+  if (files.length) importFiles(files);
 });
+$('#btn-folder').addEventListener('click', openFolder);
+if (NATIVE) $('#btn-folder').hidden = false;
 
 $('#b-library').addEventListener('click', () => leaveReader());
 $('#b-toc').addEventListener('click', () => openLeft('toc'));
@@ -977,8 +1138,8 @@ window.addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('#drop').hidden = true;
-  const f = e.dataTransfer?.files?.[0];
-  if (f) importFile(f);
+  const fs = e.dataTransfer?.files;
+  if (fs?.length) importFiles(fs);
 });
 
 // Файлы, открытые через «Открыть с помощью» в установленном PWA
@@ -1030,6 +1191,7 @@ if ('serviceWorker' in navigator && !window.Capacitor && location.protocol.start
 
 // ============================================================ запуск =====
 (async function init() {
+  measureInsets();
   await loadUserFonts();
   applyAll();
   await renderLibrary();

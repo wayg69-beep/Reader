@@ -63,3 +63,20 @@ export async function saveTextFile(name, mime, text) {
   setTimeout(() => URL.revokeObjectURL(url), 4000);
   return true;
 }
+
+/** Выбор папки (системный диалог). Возвращает { uri, name } или null. */
+export async function pickFolder() {
+  const r = await call('pickFolder');
+  return r && r.uri ? r : null;
+}
+/** Список файлов папки (рекурсивно): { files: [{name, uri, size}] } или null. */
+export const listFolder = (uri) => call('listFolder', { uri });
+/** Содержимое файла по uri как ArrayBuffer. */
+export async function readFile(uri) {
+  const r = await call('readFile', { uri });
+  if (!r || typeof r.data !== 'string') return null;
+  const bin = atob(r.data);
+  const u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return u8.buffer;
+}

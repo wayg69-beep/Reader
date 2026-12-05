@@ -130,7 +130,7 @@ export const PROFILE_DEFAULTS = {
   marginTop: 18, marginBottom: 18, marginLeft: 22, marginRight: 22,
   columns: 'auto', colGap: 40,
   align: 'justify', hyphens: true, indent: 1.4, para: 0, emptyLine: 1,
-  dropcap: false, sectionNewPage: false,
+  dropcap: false, sectionNewPage: false, hang: true,
   styles: styleDefaults(),
 };
 
@@ -186,6 +186,7 @@ export const PAGES = [
       R('wordSpacing', 'Ширина пробела (добавка)', -0.2, 0.8, 0.02, (v) => Number(v).toFixed(2) + ' em'),
       SEL('align', 'Выравнивание текста', [['justify', 'По ширине'], ['left', 'По левому краю'], ['right', 'По правому краю'], ['center', 'По центру']]),
       SW('hyphens', 'Переносы слов'),
+      SW('hang', 'Висячие строки (заполнять страницу до низа)'),
       R('indent', 'Красная строка', 0, 4, 0.1, emf),
       R('para', 'Отступ между абзацами', 0, 2, 0.1, emf),
       R('emptyLine', 'Высота пустой строки', 0, 3, 0.1, emf),

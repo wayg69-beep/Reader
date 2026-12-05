@@ -432,6 +432,14 @@ export function createSettingsUI(ctx) {
       sheet.body.scrollTop = 0;
     });
 
+    // жест «назад» в подразделе возвращает в список разделов; из списка — закрывает панель
+    sheet.onBack = () => {
+      if (!stack.length) return false;
+      render(stack.pop());
+      sheet.body.scrollTop = 0;
+      return true;
+    };
+
     if (startPage) {
       stack.push('root');
       render(startPage);

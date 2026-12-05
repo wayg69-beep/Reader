@@ -95,6 +95,7 @@ export class Reader {
     d.anim = s.animation;
     d.status = s.status ? 'on' : 'off';
     d.stpos = s.stPos;
+    d.hang = s.hang ? '1' : '0';
     d.dropcap = s.dropcap ? '1' : '0';
     d.secnew = s.sectionNewPage ? '1' : '0';
     for (const k of ['stTitle', 'stPage', 'stPct', 'stClock', 'stLine']) d[k] = s[k] ? 'on' : 'off';
@@ -332,84 +333,123 @@ export class Reader {
 
   /**
    * Листание «как в книге» для одной и двух колонок.
-   * Разворот a|b: лист (передняя сторона — страница a, обратная — страница b) поворачивается вокруг корешка.
-   * Для двух колонок корешок — середина разворота, для одной — левый край страницы.
+   * Лист состоит из нескольких вертикальных полосок, вложенных друг в друга: каждая следующая повёрнута
+   * чуть дальше предыдущей, поэтому страница изгибается дугой (в середине движения изгиб сильнее всего).
+   * Передняя сторона — страница a, обратная — страница b; для одной колонки обратная сторона — чистая бумага.
    */
   _flip(from, to) {
     const n = this.cols;
     if (n > 2 || !this.flow.animate) return false;
-    if (this.flow.getElementsByTagName('*').length > 7000) return false;
+    const count = this.flow.getElementsByTagName('*').length;
+    if (count > 7000) return false;
+    const two = n === 2;
     const a = Math.min(from, to);
     const b = a + 1;
     const fwd = to > from;
     const { pw, step, H } = this;
-    const two = n === 2;
     const half = two ? pw / 2 : pw;
+    // чем тяжелее глава, тем меньше полосок (каждая — копия текста): 1 полоска — плоский лист
+    let S = Math.min(8, Math.floor(30000 / (count * (two ? 2 : 1))));
+    if (S < 3) S = 1;
+    const w = half / S;
+
     const fx = document.createElement('div');
     fx.className = 'flipfx';
-    fx.style.cssText = `width:${pw}px;height:${H}px;perspective:${Math.round(pw * 2.2)}px;perspective-origin:${two ? half : 0}px 50%`;
-    const face = (page, offset, width, cls) => {
-      const d = document.createElement('div');
-      d.className = 'ff ' + cls;
-      d.style.width = width + 'px';
+    fx.style.cssText = `width:${pw}px;height:${H}px;perspective:${Math.round(pw * 2.4)}px;perspective-origin:${two ? half : 0}px 50%`;
+    const clone = (page, offset) => {
       const c = this.flow.cloneNode(true);
       c.removeAttribute('id');
       c.classList.add('clone');
       c.style.transition = 'none';
       c.style.transform = `translate3d(${-(page * step + offset)}px,0,0)`;
-      const sh = document.createElement('div');
-      sh.className = 'sh';
-      d.append(c, sh);
-      return d;
+      return c;
     };
-    const paper = () => {
+    const mk = (cls, width, content) => {
       const d = document.createElement('div');
-      d.className = 'ff back paper';
-      d.style.width = half + 'px';
+      d.className = 'ff ' + cls;
+      d.style.width = width + 'px';
       const sh = document.createElement('div');
       sh.className = 'sh';
+      if (content) d.append(content);
       d.append(sh);
       return d;
     };
-    const leaf = document.createElement('div');
-    leaf.className = 'leaf';
-    leaf.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
-    const front = face(a, two ? half : 0, half, 'front');
-    const back = two ? face(b, 0, half, 'back') : paper();
-    leaf.append(front, back);
-    const castShadow = document.createElement('div');
-    castShadow.className = 'cast';
-    castShadow.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
-    if (two) {
-      const old = face(a, 0, half, 'oldleft');
-      fx.append(old);
+
+    const strips = [];
+    let parent = fx;
+    for (let k = 0; k < S; k++) {
+      const strip = document.createElement('div');
+      strip.className = 'leaf';
+      strip.style.cssText = `left:${k === 0 ? (two ? half : 0) : w}px;width:${w}px`;
+      const front = mk('front', w + 1, clone(a, (two ? half : 0) + k * w));
+      const back = two ? mk('back', w + 1, clone(b, half - (k + 1) * w)) : mk('back paper', w + 1, null);
+      strip.append(front, back);
+      parent.append(strip);
+      strips.push({ strip, front: front.lastChild, back: back.lastChild });
+      parent = strip;
     }
-    fx.append(castShadow, leaf);
-    // под листом должна быть «будущая» страница b
-    const baseTo = fwd ? b : b; // и вперёд, и назад подложка — разворот b
+    const cast = document.createElement('div');
+    cast.className = 'cast';
+    cast.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
+    let oldLeft = null;
+    if (two) {
+      oldLeft = mk('oldleft', half, clone(a, 0));
+      fx.prepend(oldLeft);
+    }
+    fx.insertBefore(cast, strips[0].strip);
+
+    // подложка — разворот b, он открывается из-под листа
     this.flow.style.transition = 'none';
-    this.flow.style.transform = `translate3d(${-baseTo * step}px,0,0)`;
+    this.flow.style.transform = `translate3d(${-b * step}px,0,0)`;
     this.viewport.append(fx);
 
-    const opts = { duration: 520, easing: 'cubic-bezier(.4,0,.25,1)', fill: 'forwards', direction: fwd ? 'normal' : 'reverse' };
-    const anims = [
-      leaf.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-180deg)' }], opts),
-      front.lastChild.animate([{ opacity: 0 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0.55 }], opts),
-      back.lastChild.animate([{ opacity: 0.55 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0 }], opts),
-      castShadow.animate([{ opacity: 0 }, { opacity: 0.7, offset: 0.45 }, { opacity: 0 }], opts),
-    ];
-    if (two) anims.push(fx.firstChild.lastChild.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 0.45 }], opts));
+    const BEND = 46; // максимальный изгиб, градусов
+    const DUR = 560;
+    const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+    const t0 = performance.now();
+    let raf = 0;
     let done = false;
+    const frame = (p) => {
+      const deg = 180 * p;
+      const bend = BEND * Math.sin(Math.PI * p);
+      const per = S > 1 ? bend / (S - 1) : 0;
+      let abs = deg - (S > 1 ? bend / 2 : 0);
+      const A = [];
+      strips.forEach((st, k) => {
+        if (k > 0) abs += per;
+        A.push(abs);
+        st.strip.style.transform = `rotateY(${-(k === 0 ? abs : per)}deg)`;
+      });
+      // тень плавно меняется вдоль всего изгиба: на стыках полосок значения совпадают
+      const shade = (deg_) => 0.5 * Math.abs(Math.sin((deg_ * Math.PI) / 180));
+      const J = [shade(A[0]), ...A.slice(1).map((v, k) => shade((v + A[k]) / 2)), shade(A[S - 1])];
+      strips.forEach((st, k) => {
+        const c0 = `rgba(0,0,0,${J[k].toFixed(3)})`;
+        const c1 = `rgba(0,0,0,${J[k + 1].toFixed(3)})`;
+        st.front.style.background = `linear-gradient(to right,${c0},${c1})`;
+        st.back.style.background = `linear-gradient(to left,${c0},${c1})`;
+      });
+      cast.style.opacity = (0.75 * Math.sin(Math.PI * p)).toFixed(3);
+      if (oldLeft) oldLeft.lastChild.style.opacity = (p > 0.5 ? 0.5 * Math.pow((p - 0.5) * 2, 2) : 0).toFixed(3);
+    };
     const finish = () => {
       if (done) return;
       done = true;
+      cancelAnimationFrame(raf);
       this._fx = null;
-      anims.forEach((x) => x.cancel());
       fx.remove();
       this.flow.style.transform = `translate3d(${-to * step}px,0,0)`;
     };
+    const tick = (now) => {
+      const u = Math.min(1, (now - t0) / DUR);
+      const e = ease(u);
+      frame(fwd ? e : 1 - e);
+      if (u < 1) raf = requestAnimationFrame(tick);
+      else finish();
+    };
+    frame(fwd ? 0 : 1);
     this._fx = finish;
-    anims[0].finished.then(finish, () => {});
+    raf = requestAnimationFrame(tick);
     return true;
   }
 
@@ -735,6 +775,6 @@ function layoutSig(s) {
   return JSON.stringify([
     s.mode, s.fontFamily, s.fontSize, s.weight, s.bold, s.italic, s.lineHeight, s.letterSpacing, s.wordSpacing,
     s.marginTop, s.marginBottom, s.marginLeft, s.marginRight, s.columns, s.colGap, s.align, s.hyphens, s.indent,
-    s.para, s.emptyLine, s.dropcap, s.sectionNewPage, s.styles, s.status, s.stPos, s.stSize, s.colorHeading,
+    s.para, s.emptyLine, s.hang, s.dropcap, s.sectionNewPage, s.styles, s.status, s.stPos, s.stSize, s.colorHeading,
   ]);
 }
