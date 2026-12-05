@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1c1c22">
+  <meta name="color-scheme" content="light dark">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>AlReader</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- Иконки -->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+    <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3.5 6h.01M3.5 12h.01M3.5 18h.01"/></symbol>
+    <symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4.5L6 21z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.5-4.5"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M4 6h9M19 6h1M4 12h3M13 12h7M4 18h11M21 18h-1"/><circle cx="16" cy="6" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="18" r="2.2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5l12 7.5-12 7.5z" fill="currentColor"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="1.5" fill="currentColor"/></symbol>
+    <symbol id="i-prev" viewBox="0 0 24 24"><path d="M19 5l-10 7 10 7zM5 5v14"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></symbol>
+    <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19V5a2 2 0 012-2h13v15H6a2 2 0 00-2 2 2 2 0 002 2h13"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></symbol>
+    <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
+  </defs>
+</svg>
+
+<!-- Библиотека -->
+<main id="library">
+  <header class="lib-head">
+    <h1><svg class="ic lg"><use href="#i-book"/></svg> AlReader</h1>
+    <div class="lib-actions">
+      <button id="btn-open" class="btn primary"><svg class="ic"><use href="#i-folder"/></svg><span>Открыть книгу</span></button>
+      <button id="btn-about" class="icon-btn" aria-label="О программе"><svg class="ic"><use href="#i-info"/></svg></button>
+    </div>
+  </header>
+
+  <h2 class="lib-sub" id="recent-title" hidden>Недавние</h2>
+  <div id="book-list" class="grid"></div>
+
+  <div id="empty" class="empty" hidden>
+    <svg class="ic xl"><use href="#i-book"/></svg>
+    <h2>Библиотека пуста</h2>
+    <p>Откройте книгу в формате <b>FB2</b>, <b>EPUB</b>, <b>TXT</b> или <b>HTML</b> (можно в ZIP).<br>
+       Файл можно просто перетащить в это окно.</p>
+    <button class="btn primary" data-act="open"><svg class="ic"><use href="#i-folder"/></svg><span>Выбрать файл</span></button>
+  </div>
+</main>
+
+<!-- Читалка -->
+<section id="reader" data-mode="pages" data-status="on" hidden>
+  <div id="stage">
+    <div id="viewport"><div id="flow" class="book"></div></div>
+    <div id="statusbar">
+      <span id="st-title"></span>
+      <span id="st-page"></span>
+      <span id="st-pct"></span>
+      <span id="st-clock"></span>
+    </div>
+  </div>
+  <div id="dim"></div>
+
+  <header id="topbar" class="bar top">
+    <button class="icon-btn" id="b-library" aria-label="В библиотеку"><svg class="ic"><use href="#i-back"/></svg></button>
+    <div class="bar-title"><b id="bar-title"></b><small id="bar-author"></small></div>
+    <button class="icon-btn" id="b-toc" aria-label="Содержание"><svg class="ic"><use href="#i-list"/></svg></button>
+    <button class="icon-btn" id="b-bookmarks" aria-label="Закладки"><svg class="ic"><use href="#i-bookmark"/></svg></button>
+    <button class="icon-btn" id="b-search" aria-label="Поиск"><svg class="ic"><use href="#i-search"/></svg></button>
+    <button class="icon-btn" id="b-settings" aria-label="Настройки"><svg class="ic"><use href="#i-settings"/></svg></button>
+  </header>
+
+  <footer id="bottombar" class="bar bottom">
+    <div class="seek">
+      <span id="seek-label">0%</span>
+      <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Положение в книге">
+    </div>
+    <div class="controls">
+      <button class="icon-btn" id="b-prevch" aria-label="Предыдущая глава"><svg class="ic"><use href="#i-prev"/></svg></button>
+      <button class="icon-btn" id="b-back" aria-label="Вернуться на прежнее место" hidden><svg class="ic"><use href="#i-undo"/></svg></button>
+      <button class="icon-btn" id="b-addbm" aria-label="Добавить закладку"><svg class="ic"><use href="#i-plus"/></svg></button>
+      <button class="icon-btn" id="b-tts" aria-label="Читать вслух"><svg class="ic"><use href="#i-play"/></svg></button>
+      <button class="icon-btn" id="b-ttsstop" aria-label="Остановить озвучку" hidden><svg class="ic"><use href="#i-stop"/></svg></button>
+      <button class="icon-btn" id="b-full" aria-label="Во весь экран" hidden><svg class="ic"><use href="#i-full"/></svg></button>
+      <button class="icon-btn" id="b-nextch" aria-label="Следующая глава"><svg class="ic"><use href="#i-next"/></svg></button>
+    </div>
+  </footer>
+
+  <aside id="note" hidden>
+    <button class="icon-btn" id="note-close" aria-label="Закрыть"><svg class="ic"><use href="#i-close"/></svg></button>
+    <div id="note-body"></div>
+  </aside>
+</section>
+
+<div id="dialog-root"></div>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="loading" hidden><div class="spinner"></div><span id="loading-text">Загрузка…</span></div>
+<div id="drop" hidden><div>Отпустите файл, чтобы открыть книгу</div></div>
+<input type="file" id="file-input" hidden>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
