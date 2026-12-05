@@ -358,17 +358,17 @@ jobs:
       - name: Show signature and version of the APK
         run: |
           APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
-          cp "$APK" AlReader-debug.apk
+          cp "$APK" FoReader-debug.apk
           APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/*/apksigner | tail -1)
-          "$APKSIGNER" verify --print-certs AlReader-debug.apk | grep -E "SHA-256|Signer #1 certificate DN" || true
+          "$APKSIGNER" verify --print-certs FoReader-debug.apk | grep -E "SHA-256|Signer #1 certificate DN" || true
           AAPT=$(ls -d $ANDROID_HOME/build-tools/*/aapt | tail -1)
-          "$AAPT" dump badging AlReader-debug.apk | grep -E "package:" || true
+          "$AAPT" dump badging FoReader-debug.apk | grep -E "package:" || true
       - uses: actions/upload-artifact@v4
         with:
-          name: AlReader-debug-apk
-          path: AlReader-debug.apk
+          name: FoReader-debug-apk
+          path: FoReader-debug.apk
       - name: Publish release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: AlReader-debug.apk
+          files: FoReader-debug.apk
