@@ -501,3 +501,6 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .cf-actions { display: flex; gap: 8px; margin-top: 12px; }
 .cf-actions .mini-btn { flex: 1; }
 .mini-btn.primary { background: var(--accent); color: var(--accent-fg); border-color: transparent; font-weight: 600; }
+.flipcover { position: absolute; left: 0; top: 0; z-index: 3; overflow: hidden; pointer-events: none; background: var(--bg, #fff); }
+.flipcover .book { will-change: auto !important; pointer-events: none; }
+.book a.ext { overflow-wrap: anywhere; word-break: break-all; hyphens: none; }
