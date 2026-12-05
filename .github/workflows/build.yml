@@ -56,6 +56,12 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: Inject native plugin (brightness, fullscreen, save file, back gesture)
+        run: |
+          PKG_DIR="android/app/src/main/java/com/alreader/webreader"
+          mkdir -p "$PKG_DIR"
+          cp native/ReaderNativePlugin.java native/MainActivity.java "$PKG_DIR/"
+          ls -la "$PKG_DIR"
       - name: Fixed signing key and version number
         run: |
           # Постоянный ключ подписи: новые сборки ставятся ПОВЕРХ старой без удаления приложения
