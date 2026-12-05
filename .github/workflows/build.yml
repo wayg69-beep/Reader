@@ -56,7 +56,7 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
-      - name: Inject native plugin (brightness, fullscreen, save file, back gesture)
+      - name: Inject native plugin (brightness, fullscreen, files, back gesture)
         run: |
           PKG_DIR="android/app/src/main/java/com/alreader/webreader"
           mkdir -p "$PKG_DIR"
@@ -81,7 +81,13 @@ jobs:
           import com.getcapacitor.PluginMethod;
           import com.getcapacitor.annotation.ActivityCallback;
           import com.getcapacitor.annotation.CapacitorPlugin;
+          import android.database.Cursor;
+          import android.provider.DocumentsContract;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
           import java.io.OutputStream;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
 
           /**
            * Нативные функции читалки:
@@ -188,6 +194,108 @@ jobs:
                       call.reject(e.getMessage());
                   }
               }
+
+              // ---------------------------------------------------------------- папка с книгами
+              @PluginMethod
+              public void pickFolder(PluginCall call) {
+                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                  startActivityForResult(call, intent, "pickFolderResult");
+              }
+
+              @ActivityCallback
+              private void pickFolderResult(PluginCall call, ActivityResult result) {
+                  if (call == null) return;
+                  JSObject r = new JSObject();
+                  if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+                      call.resolve(r);
+                      return;
+                  }
+                  Uri tree = result.getData().getData();
+                  try {
+                      getContext().getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Exception ignored) { }
+                  String name = tree.getLastPathSegment();
+                  if (name != null && name.contains(":")) name = name.substring(name.lastIndexOf(':') + 1);
+                  r.put("uri", tree.toString());
+                  r.put("name", name == null || name.isEmpty() ? "папка" : name);
+                  call.resolve(r);
+              }
+
+              // Все файлы папки (с вложенными, глубина до 6): [{name, uri, size}]
+              @PluginMethod
+              public void listFolder(PluginCall call) {
+                  final String treeStr = call.getString("uri");
+                  if (treeStr == null) { call.reject("no uri"); return; }
+                  new Thread(() -> {
+                      try {
+                          Uri tree = Uri.parse(treeStr);
+                          JSONArray out = new JSONArray();
+                          String rootId = DocumentsContract.getTreeDocumentId(tree);
+                          walk(tree, rootId, 0, out);
+                          JSObject r = new JSObject();
+                          r.put("files", out);
+                          call.resolve(r);
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  }).start();
+              }
+
+              private void walk(Uri tree, String docId, int depth, JSONArray out) throws Exception {
+                  if (depth > 6 || out.length() > 5000) return;
+                  Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+                  String[] cols = {
+                      DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                      DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                      DocumentsContract.Document.COLUMN_MIME_TYPE,
+                      DocumentsContract.Document.COLUMN_SIZE
+                  };
+                  try (Cursor c = getContext().getContentResolver().query(children, cols, null, null, null)) {
+                      if (c == null) return;
+                      while (c.moveToNext()) {
+                          String id = c.getString(0);
+                          String name = c.getString(1);
+                          String mime = c.getString(2);
+                          long size = c.isNull(3) ? 0 : c.getLong(3);
+                          if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                              walk(tree, id, depth + 1, out);
+                          } else {
+                              JSONObject o = new JSONObject();
+                              o.put("name", name);
+                              o.put("size", size);
+                              o.put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString());
+                              out.put(o);
+                          }
+                      }
+                  }
+              }
+
+              // Содержимое файла по uri в base64 (до ~60 МБ)
+              @PluginMethod
+              public void readFile(PluginCall call) {
+                  final String uriStr = call.getString("uri");
+                  if (uriStr == null) { call.reject("no uri"); return; }
+                  new Thread(() -> {
+                      try (InputStream in = getContext().getContentResolver().openInputStream(Uri.parse(uriStr))) {
+                          if (in == null) throw new Exception("не удалось открыть файл");
+                          ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                          byte[] buf = new byte[64 * 1024];
+                          int n;
+                          long total = 0;
+                          while ((n = in.read(buf)) > 0) {
+                              total += n;
+                              if (total > 60L * 1024 * 1024) throw new Exception("файл слишком большой");
+                              bos.write(buf, 0, n);
+                          }
+                          JSObject r = new JSObject();
+                          r.put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
+                          call.resolve(r);
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  }).start();
+              }
           }
           EOF
           cat << 'EOF' > "$PKG_DIR/MainActivity.java"
@@ -231,21 +339,30 @@ jobs:
           }
           EOF
           ls -la "$PKG_DIR"
-      - name: Fixed signing key and version number
+      - name: Version number
         run: |
-          # Постоянный ключ подписи: новые сборки ставятся ПОВЕРХ старой без удаления приложения
-          mkdir -p ~/.android
-          cp keystore/debug.keystore ~/.android/debug.keystore
-          # Растущий номер версии (Android не даёт «понизить» версию)
+          # Растущий номер версии: Android не даёт поставить поверх «старую» версию
           sed -i -E "s/versionCode [0-9]+/versionCode ${{ github.run_number }}/; s/versionName \"[^\"]*\"/versionName \"1.0.${{ github.run_number }}\"/" android/app/build.gradle
           grep -n -E "versionCode|versionName" android/app/build.gradle
-      - name: Build APK
+          grep -q "versionCode ${{ github.run_number }}" android/app/build.gradle
+      - name: Build APK (signed with the key from the repo)
         working-directory: android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
-      - name: Rename APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk AlReader-debug.apk
+          # Подпись одним и тем же ключом keystore/debug.keystore при каждой сборке — обновление ставится поверх без удаления
+          ./gradlew assembleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/keystore/debug.keystore" \
+            -Pandroid.injected.signing.store.password=android \
+            -Pandroid.injected.signing.key.alias=androiddebugkey \
+            -Pandroid.injected.signing.key.password=android
+      - name: Show signature and version of the APK
+        run: |
+          APK=$(ls android/app/build/outputs/apk/release/*.apk | head -1)
+          cp "$APK" AlReader-debug.apk
+          APKSIGNER=$(ls -d $ANDROID_HOME/build-tools/*/apksigner | tail -1)
+          "$APKSIGNER" verify --print-certs AlReader-debug.apk | grep -E "SHA-256|Signer #1 certificate DN" || true
+          AAPT=$(ls -d $ANDROID_HOME/build-tools/*/aapt | tail -1)
+          "$AAPT" dump badging AlReader-debug.apk | grep -E "package:" || true
       - uses: actions/upload-artifact@v4
         with:
           name: AlReader-debug-apk
