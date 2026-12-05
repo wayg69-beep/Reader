@@ -6,23 +6,73 @@ const first = (e, name) => [...e.children].find((c) => c.localName === name) || 
 const clean = (s) => (s || '').replace(/\s+/g, ' ').trim();
 
 function hrefOf(e) {
-  for (const a of e.attributes) if (a.localName === 'href') return a.value;
+  for (const a of e.attributes) if (/(^|:)href$/.test(a.name)) return a.value;
   return '';
 }
 
-function parseXml(text) {
-  let doc = new DOMParser().parseFromString(text, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length) {
-    // Частая беда FB2: «голые» амперсанды и мусор перед корнем.
-    const fixed = text
-      .replace(/^[^<]*/, '')
-      .replace(/&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[0-9a-f]+);)/gi, '&amp;');
-    doc = new DOMParser().parseFromString(fixed, 'application/xml');
-    if (doc.getElementsByTagName('parsererror').length) {
-      throw new Error('Файл FB2 повреждён: ошибка разбора XML');
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', laquo: '«', raquo: '»', mdash: '—', ndash: '–', hellip: '…' };
+const decodeEntities = (s) =>
+  s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => {
+    if (e[0] === '#') {
+      const n = e[1].toLowerCase() === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10);
+      try {
+        return String.fromCodePoint(n);
+      } catch {
+        return '';
+      }
     }
+    return ENTITIES[e] ?? m;
+  });
+
+/**
+ * Снисходительный разбор «почти XML»: незакрытые теги закрываются сами, лишние закрывающие
+ * игнорируются, «голые» амперсанды не мешают. Нужен для кривых FB2 (как это делает AlReader).
+ */
+function lenientXml(text) {
+  const doc = document.implementation.createDocument(null, null);
+  const stack = [];
+  let root = null;
+  const re =
+    /<!\[CDATA\[([\s\S]*?)\]\]>|<!--[\s\S]*?-->|<\?[\s\S]*?\?>|<!DOCTYPE[^>]*>|<(\/?)([A-Za-z_][\w:.-]*)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+|<)/g;
+  const addText = (t) => {
+    if (t && stack.length) stack[stack.length - 1].appendChild(doc.createTextNode(t));
+  };
+  let m;
+  while ((m = re.exec(text))) {
+    if (m[1] !== undefined) addText(m[1]);
+    else if (m[3] !== undefined) {
+      const name = m[3];
+      if (m[2] === '/') {
+        let i = stack.length - 1;
+        while (i >= 0 && stack[i].nodeName !== name) i--;
+        if (i >= 0) stack.length = i;
+      } else {
+        if (!stack.length && root) continue;
+        const el = doc.createElement(name);
+        for (const a of m[4].matchAll(/([^\s=\/]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g)) {
+          try {
+            el.setAttribute(a[1], decodeEntities(a[2] ?? a[3] ?? a[4] ?? ''));
+          } catch {
+            /* некорректное имя атрибута */
+          }
+        }
+        if (stack.length) stack[stack.length - 1].appendChild(el);
+        else {
+          root = el;
+          doc.appendChild(el);
+        }
+        if (!m[5]) stack.push(el);
+      }
+    } else if (m[6] !== undefined) addText(m[6] === '<' ? '<' : decodeEntities(m[6]));
   }
+  if (!root) throw new Error('Файл FB2 повреждён: не найдено ни одного тега');
   return doc;
+}
+
+function parseXml(text) {
+  const doc = new DOMParser().parseFromString(text, 'application/xml');
+  if (!doc.getElementsByTagName('parsererror').length) return doc;
+  return lenientXml(text);
 }
 
 function authorName(a) {

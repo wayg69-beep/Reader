@@ -25,7 +25,23 @@ function splitParagraphs(lines) {
   return blocks.flat();
 }
 
+function looksBinary(bytes) {
+  if ((bytes[0] === 0xff && bytes[1] === 0xfe) || (bytes[0] === 0xfe && bytes[1] === 0xff)) return false; // UTF-16
+  const n = Math.min(bytes.length, 8192);
+  let ctrl = 0;
+  for (let i = 0; i < n; i++) {
+    const b = bytes[i];
+    if (b === 0 || (b < 32 && b !== 9 && b !== 10 && b !== 13 && b !== 12 && b !== 27)) ctrl++;
+  }
+  return ctrl > n * 0.02;
+}
+
 export function parseTXT(bytes, fileName = '') {
+  if (looksBinary(bytes)) {
+    throw new Error(
+      `«${fileName}» не похож на текстовую книгу. Выберите сам файл книги (.epub, .fb2, .txt), а не служебный файл (например, .mrk с закладками).`,
+    );
+  }
   const text = decodeText(bytes).replace(/\r\n?/g, '\n');
   const title = stripExt(fileName) || 'Без названия';
   const paragraphs = splitParagraphs(text.split('\n'));
