@@ -3,10 +3,10 @@ import { $, el, esc, hashBuffer, pct } from './util.js';
 import { library, prefs } from './store.js';
 import { parseBook } from './parsers/index.js';
 import { Reader } from './reader.js';
-import { Tts } from './tts.js';
 import { cfg } from './config.js';
 import { createSettingsUI } from './settings-ui.js';
 import { attachGestures } from './gestures.js';
+import * as native from './native.js';
 
 // ============================================================ состояние =====
 const state = { rec: null, book: null, menu: false, wake: null };
@@ -23,16 +23,8 @@ const reader = new Reader({
   onNote: (note) => showNote(note),
   onToast: (msg) => toast(msg),
   onHistory: (n) => ($('#b-back').hidden = n === 0),
+  onPage: () => updateBookmarkUi(),
 });
-const tts = new Tts(reader, {
-  getRate: () => cfg.g.ttsRate,
-  onState: (s) => {
-    const use = $('#b-tts use');
-    use.setAttribute('href', s === 'playing' ? '#i-pause' : '#i-play');
-    $('#b-ttsstop').hidden = s === 'idle';
-  },
-});
-
 // ============================================================ утилиты UI =====
 let toastTimer;
 function toast(msg, ms = 2400) {
@@ -49,31 +41,57 @@ function showLoading(text) {
 }
 const hideLoading = () => ($('#loading').hidden = true);
 
-/** Стек «слоёв» (читалка, диалоги) связан с историей браузера — работает кнопка «Назад». */
+/**
+ * Стек «слоёв» (читалка, панели, диалоги). В браузере он связан с историей — работает кнопка «Назад».
+ * В приложении Android «назад» приходит из нативной оболочки и вызывает window.__alBack().
+ */
+const NATIVE = native.isNative();
 const layers = [];
-function pushLayer(onClose) {
-  layers.push(onClose);
-  history.pushState({ layer: layers.length }, '');
+function pushLayer(onClose, kind = '') {
+  layers.push({ close: onClose, kind });
+  if (!NATIVE) history.pushState({ layer: layers.length }, '');
+}
+function popLayer() {
+  const l = layers.pop();
+  if (l) l.close();
 }
 function closeTopLayer() {
-  if (layers.length) history.back();
+  if (!layers.length) return;
+  if (NATIVE) popLayer();
+  else history.back();
 }
-window.addEventListener('popstate', () => {
-  const close = layers.pop();
-  if (close) close();
-});
+window.addEventListener('popstate', () => popLayer());
 
-function openSheet({ title, pad = false, onClose, back = false }) {
+/** Жест «назад» в приложении: закрываем самое верхнее, и только потом уходим из книги в библиотеку. */
+function handleBack() {
+  if (!$('#note').hidden) {
+    $('#note').hidden = true;
+    return true;
+  }
+  const top = layers.at(-1);
+  if (!top) return false;
+  if (top.kind === 'reader' && state.menu) {
+    setMenu(false);
+    return true;
+  }
+  popLayer();
+  return true;
+}
+window.__alBack = handleBack;
+
+function openSheet({ title, pad = false, onClose }) {
   const overlay = el('div', { class: 'overlay', role: 'dialog', 'aria-modal': 'true', 'aria-label': title });
   const body = el('div', { class: 'sheet-body' + (pad ? ' pad' : '') });
   const closeBtn = el('button', { class: 'icon-btn', 'aria-label': 'Закрыть', onclick: () => closeTopLayer() }, iconEl('i-close'));
-  const backBtn = el('button', { class: 'icon-btn back', 'aria-label': 'Назад', hidden: true }, iconEl('i-back'));
   const titleEl = el('h2', { text: title });
-  const sheet = el('div', { class: 'sheet' }, el('div', { class: 'sheet-head' }, back ? backBtn : null, titleEl, closeBtn), body);
+  const sheet = el('div', { class: 'sheet' }, el('div', { class: 'sheet-head' }, titleEl, closeBtn), body);
   overlay.append(sheet);
-  overlay.addEventListener('mousedown', (e) => {
-    if (e.target === overlay) closeTopLayer();
-  });
+  const openedAt = Date.now();
+  // после долгого тапа палец ещё на экране: игнорируем «закрывающий» клик сразу после открытия
+  const outside = (e) => {
+    if (e.target === overlay && Date.now() - openedAt > 600) closeTopLayer();
+  };
+  overlay.addEventListener('mousedown', outside);
   $('#dialog-root').append(overlay);
   let closed = false;
   const remove = () => {
@@ -82,8 +100,63 @@ function openSheet({ title, pad = false, onClose, back = false }) {
     overlay.remove();
     onClose?.();
   };
-  pushLayer(remove);
-  return { body, close: () => closeTopLayer(), root: overlay, back: backBtn, setTitle: (t) => (titleEl.textContent = t) };
+  pushLayer(remove, 'modal');
+  return { body, close: () => closeTopLayer(), root: overlay, setTitle: (t) => (titleEl.textContent = t) };
+}
+
+/** Выезжающая панель без затемнения: справа — настройки, слева — главы и закладки. */
+const panels = { left: null, right: null };
+function openPanel({ side, title, back = false, peek = false, onClose }) {
+  panels[side]?.close();
+  if (innerWidth < 760) panels[side === 'left' ? 'right' : 'left']?.close();
+  const body = el('div', { class: 'sheet-body' });
+  const closeBtn = el('button', { class: 'icon-btn', 'aria-label': 'Закрыть', onclick: () => closeTopLayer() }, iconEl('i-close'));
+  const backBtn = el('button', { class: 'icon-btn back', 'aria-label': 'Назад', hidden: true }, iconEl('i-back'));
+  const titleEl = el('h2', { text: title });
+  const head = el('div', { class: 'sheet-head' }, back ? backBtn : null, titleEl);
+  const root = el('aside', { class: 'panel ' + side, role: 'dialog', 'aria-label': title }, head, body);
+  if (peek) {
+    // «глазик»: пока держите палец, панель почти прозрачна — видно, как выглядит страница
+    const eye = el('button', { class: 'icon-btn', 'aria-label': 'Подержать: посмотреть страницу сквозь панель' }, iconEl('i-eye'));
+    const on = (v) => (e) => {
+      e.preventDefault();
+      root.classList.toggle('peek', v);
+    };
+    eye.addEventListener('pointerdown', on(true));
+    for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) eye.addEventListener(ev, on(false));
+    head.append(eye);
+  }
+  head.append(closeBtn);
+  $('#panel-root').append(root);
+  requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('in')));
+  let closed = false;
+  const handle = {
+    body,
+    root,
+    back: backBtn,
+    head,
+    close: () => {
+      if (closed) return;
+      const i = layers.findIndex((l) => l.close === remove);
+      if (i === layers.length - 1) closeTopLayer();
+      else if (i >= 0) {
+        layers.splice(i, 1);
+        remove();
+      } else remove();
+    },
+    setTitle: (t) => (titleEl.textContent = t),
+  };
+  const remove = () => {
+    if (closed) return;
+    closed = true;
+    if (panels[side] === handle) panels[side] = null;
+    root.classList.remove('in');
+    setTimeout(() => root.remove(), 260);
+    onClose?.();
+  };
+  panels[side] = handle;
+  pushLayer(remove, 'panel');
+  return handle;
 }
 
 function iconEl(id) {
@@ -95,7 +168,7 @@ function iconEl(id) {
   return svg;
 }
 
-const hasDialog = () => !!$('#dialog-root').firstChild;
+const hasDialog = () => !!$('#dialog-root').firstChild; // только модальные окна; панели не мешают чтению
 
 // ============================================================ настройки =====
 const eff = () => cfg.effective();
@@ -103,10 +176,29 @@ const eff = () => cfg.effective();
 function applyAll() {
   const S = eff();
   document.documentElement.dataset.theme = S.uiTheme === 'auto' ? '' : S.uiTheme;
-  $('#dim').style.opacity = String(1 - S.brightness / 100);
+  if (!readerEl.hidden) applyBrightness(S.brightness);
   if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = S.colorBg;
   reader.setSettings(S);
   updateWakeLock();
+}
+
+// ---- яркость: в приложении — настоящая яркость окна устройства, в браузере — затемнение страницы
+let brightSent = null;
+function applyBrightness(v) {
+  v = Number(v) || 0;
+  if (NATIVE) {
+    const val = v > 0 ? Math.max(0.01, v / 100) : -1;
+    if (val !== brightSent) {
+      brightSent = val;
+      native.setBrightness(val);
+    }
+    $('#dim').style.opacity = '0';
+  } else $('#dim').style.opacity = v > 0 ? String(1 - Math.max(20, v) / 100) : '0';
+}
+function releaseBrightness() {
+  brightSent = null;
+  if (NATIVE) native.setBrightness(-1);
+  $('#dim').style.opacity = '0';
 }
 
 let commitTimer;
@@ -174,7 +266,11 @@ const fontsApi = {
   },
 };
 
-const openSettings = createSettingsUI({ openSheet, iconEl, commit, toast, fonts: fontsApi });
+const settingsUI = createSettingsUI({ openPanel, iconEl, commit, toast, fonts: fontsApi });
+function openSettings(page) {
+  if (panels.right) return; // уже открыты (например, долгий тап по зоне «Настройки»)
+  settingsUI(page);
+}
 
 // ============================================================ библиотека =====
 function placeholderColor(s) {
@@ -319,14 +415,28 @@ async function startReading(rec, book) {
   $('#bar-author').textContent = book.author || '';
   document.title = `${book.title} — AlReader`;
   setMenu(false);
-  pushLayer(closeReader);
+  pushLayer(closeReader, 'reader');
+  if (cfg.g.autoFull) setFullscreen(true);
+  currentBrightness().then((v) => (brightCache = v));
   await reader.open(book, rec.pos);
   updateWakeLock();
 }
 
+function leaveReader() {
+  while (layers.length) {
+    const top = layers.at(-1);
+    popLayer();
+    if (top.kind === 'reader') break;
+  }
+}
+
 function closeReader() {
   if (readerEl.hidden) return;
-  tts.stop();
+  closeFind();
+  panels.left?.close();
+  panels.right?.close();
+  releaseBrightness();
+  if (state.full) setFullscreen(false);
   const pos = reader.getPos();
   if (pos && state.rec) {
     state.rec.pos = pos;
@@ -383,18 +493,17 @@ const RUN = {
   nextch: () => reader.skipChapter(1),
   prevch: () => reader.skipChapter(-1),
   menu: () => setMenu(!state.menu),
-  toc: () => openToc(),
-  bookmarks: () => openBookmarks(),
-  addbm: () => addBookmark(),
-  search: () => openSearch(),
+  toc: () => openLeft('toc'),
+  bookmarks: () => openLeft('bm'),
+  addbm: () => toggleBookmark(),
+  search: () => openFind(),
   settings: () => openSettings(),
-  library: () => closeTopLayer(),
+  library: () => leaveReader(),
   fontup: () => stepSetting('fontSize', 1, 10, 60, 'Шрифт', (v) => v + ' px'),
   fontdown: () => stepSetting('fontSize', -1, 10, 60, 'Шрифт', (v) => v + ' px'),
-  brightup: () => stepSetting('brightness', 10, 20, 100, 'Яркость', (v) => v + '%'),
-  brightdown: () => stepSetting('brightness', -10, 20, 100, 'Яркость', (v) => v + '%'),
+  brightup: () => stepBright(10),
+  brightdown: () => stepBright(-10),
   profile: () => nextProfile(),
-  tts: () => toggleTts(),
   fullscreen: () => toggleFullscreen(),
   back: () => reader.goBack(),
   start: () => reader.goPercent(0),
@@ -410,15 +519,42 @@ function runAction(name) {
 }
 
 function nextProfile() {
-  cfg.set('profile', (cfg.g.profile + 1) % cfg.profiles.length);
+  const ids = [];
+  for (let i = 0; i < cfg.g.profileCount; i++) if (cfg.g.cycle[i] || i === cfg.g.profile) ids.push(i);
+  const list = ids.filter((i) => cfg.g.cycle[i]);
+  if (list.length < 1 || (list.length === 1 && list[0] === cfg.g.profile)) return toast('Для переключения отметьте профили в настройках', 2400);
+  const next = list.find((i) => i > cfg.g.profile) ?? list[0];
+  cfg.set('profile', next);
   commitNow();
   toast(`Профиль: ${cfg.profile.name}`, 1200);
 }
 
-function toggleTts() {
-  if (!tts.supported) return toast('Озвучка не поддерживается в этом браузере');
-  setMenu(false);
-  tts.toggle();
+async function currentBrightness() {
+  const v = Number(cfg.get('brightness')) || 0;
+  if (v > 0) return v;
+  const d = NATIVE ? await native.getBrightness() : null;
+  return d != null ? Math.round(d * 100) : 100;
+}
+async function stepBright(delta) {
+  const v = Math.min(100, Math.max(1, (await currentBright()) + delta));
+  cfg.set('brightness', v);
+  commitNow();
+  toast(`Яркость: ${v}%`, 900);
+}
+const currentBright = currentBrightness;
+
+// ---- полный экран
+async function setFullscreen(on) {
+  state.full = on;
+  if (NATIVE) await native.setFullscreen(on);
+  else if (document.fullscreenEnabled) {
+    if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
+    else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+}
+function toggleFullscreen() {
+  if (!NATIVE && !document.fullscreenEnabled) return toast('Полный экран здесь недоступен');
+  setFullscreen(!state.full);
 }
 
 function zoneIndex(fx, fy) {
@@ -444,6 +580,7 @@ function onTap({ fx, fy, y, h }) {
 
 // Жесты на сенсорном экране
 let tuneBase = 0;
+let brightCache = 50;
 let pinchBase = 0;
 attachGestures($('#stage'), {
   config: () => cfg.g,
@@ -454,9 +591,12 @@ attachGestures($('#stage'), {
   longTap: ({ fx, fy }) => runAction(cfg.g.longs[zoneIndex(fx, fy)]),
   tune(kind, phase, frac) {
     if (kind === 'brightness') {
-      if (phase === 'start') tuneBase = cfg.get('brightness');
-      const v = Math.round(Math.min(100, Math.max(20, tuneBase - frac * 140)));
-      $('#dim').style.opacity = String(1 - v / 100);
+      if (phase === 'start') {
+        tuneBase = brightCache;
+        currentBrightness().then((v) => (tuneBase = v));
+      }
+      const v = Math.round(Math.min(100, Math.max(1, tuneBase - frac * 140)));
+      applyBrightness(v);
       toast(`Яркость: ${v}%`, 700);
       if (phase === 'end') {
         cfg.set('brightness', v);
@@ -489,7 +629,12 @@ function showNote(note) {
   $('#note').hidden = false;
 }
 
-// ---- закладки
+// ---- закладки: «+» на странице с закладкой убирает её
+function bookmarksHere() {
+  const rec = state.rec;
+  if (!rec || !reader.book) return [];
+  return rec.bookmarks.filter((bm) => bm.ch === reader.ch && reader.pageOfPos(bm) === (cfg.g.mode === 'scroll' ? 0 : reader.page));
+}
 function addBookmark() {
   const rec = state.rec;
   const pos = reader.getPos();
@@ -506,139 +651,177 @@ function addBookmark() {
     ts: Date.now(),
   });
   library.save(rec).catch(() => {});
-  toast('Закладка добавлена');
+}
+function toggleBookmark() {
+  const rec = state.rec;
+  if (!rec) return;
+  const here = bookmarksHere();
+  if (here.length) {
+    const ids = new Set(here.map((b) => b.id));
+    rec.bookmarks = rec.bookmarks.filter((b) => !ids.has(b.id));
+    library.save(rec).catch(() => {});
+    toast('Закладка убрана');
+  } else {
+    addBookmark();
+    toast('Закладка добавлена');
+  }
+  updateBookmarkUi();
+  if (panels.left?.refresh) panels.left.refresh();
+}
+function updateBookmarkUi() {
+  if (!state.rec || readerEl.hidden) return;
+  const on = bookmarksHere().length > 0;
+  $('#ribbon').hidden = !on;
+  $('#b-addbm').classList.toggle('on', on);
+  $('#b-addbm').setAttribute('aria-label', on ? 'Убрать закладку с этой страницы' : 'Поставить закладку на этой странице');
 }
 
-function openBookmarks() {
-  const sheet = openSheet({ title: 'Закладки' });
-  const render = () => {
-    sheet.body.replaceChildren(
-      el('div', { class: 'set-actions' }, el('button', { class: 'btn primary', onclick: () => { addBookmark(); render(); } }, iconEl('i-plus'), 'Добавить закладку здесь')),
-    );
-    const items = [...state.rec.bookmarks].sort((a, b) => a.percent - b.percent);
-    if (!items.length) sheet.body.append(el('div', { class: 'empty-note', text: 'Закладок пока нет' }));
-    for (const bm of items) {
-      const row = el(
-        'div',
-        { class: 'list-item', style: 'cursor:pointer', role: 'button', tabindex: '0' },
-        el(
-          'div',
-          { class: 'main' },
-          el('div', { class: 'l1', text: bm.text }),
-          el('div', { class: 'l2', text: `${bm.title} · ${pct(bm.percent)} · ${new Date(bm.ts).toLocaleDateString('ru-RU')}` }),
-        ),
-        el(
-          'button',
-          {
-            class: 'icon-btn',
-            'aria-label': 'Удалить закладку',
-            onclick: (e) => {
-              e.stopPropagation();
-              state.rec.bookmarks = state.rec.bookmarks.filter((x) => x.id !== bm.id);
-              library.save(state.rec).catch(() => {});
-              render();
-            },
-          },
-          iconEl('i-trash'),
-        ),
+// ---- левая панель: содержание и закладки
+function openLeft(tab = 'toc') {
+  if (panels.left && panels.left.tab === tab) return panels.left.close();
+  const panel = openPanel({ side: 'left', title: 'Книга' });
+  panel.tab = tab;
+  const tabs = el('div', { class: 'tabs', role: 'tablist' });
+  const list = el('div');
+  const tabBtn = (id, label) => {
+    const b = el('button', { role: 'tab', text: label, onclick: () => {
+      panel.tab = id;
+      render();
+    } });
+    b.dataset.id = id;
+    return b;
+  };
+  tabs.append(tabBtn('toc', 'Содержание'), tabBtn('bm', 'Закладки'));
+  panel.body.append(tabs, list);
+
+  const go = async (target) => {
+    panel.close();
+    setMenu(false);
+    await reader.jump(target);
+  };
+  const renderToc = () => {
+    const toc = state.book.toc;
+    let cur = -1;
+    toc.forEach((t, i) => {
+      if (t.ch <= reader.ch) cur = i;
+    });
+    if (!toc.length) list.append(el('div', { class: 'empty-note', text: 'В этой книге нет оглавления' }));
+    toc.forEach((t, i) => {
+      list.append(
+        el('button', { class: 'list-item toc-item' + (i === cur ? ' current' : ''), style: `--lvl:${Math.min(t.level || 0, 4)}`, onclick: () => go({ ch: t.ch, id: t.id }) },
+          el('div', { class: 'main' }, el('div', { class: 'l1', text: t.title || `Часть ${i + 1}` }))),
       );
-      const go = async () => {
-        sheet.close();
-        setMenu(false);
-        await reader.jump({ ch: bm.ch, b: bm.b, o: bm.o, f: bm.f });
-      };
-      row.addEventListener('click', go);
-      row.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') go();
-      });
-      sheet.body.append(row);
+    });
+    list.querySelector('.current')?.scrollIntoView({ block: 'center' });
+  };
+  const renderBm = () => {
+    const here = bookmarksHere().length > 0;
+    list.append(el('div', { class: 'set-actions' }, el('button', { class: 'btn primary', onclick: () => toggleBookmark() }, iconEl('i-bookmark'), here ? 'Убрать закладку с этой страницы' : 'Добавить закладку здесь')));
+    const items = [...state.rec.bookmarks].sort((a, b) => a.percent - b.percent);
+    if (!items.length) list.append(el('div', { class: 'empty-note', text: 'Закладок пока нет' }));
+    for (const bm of items) {
+      const row = el('div', { class: 'list-item', style: 'cursor:pointer', role: 'button', tabindex: '0' },
+        el('div', { class: 'main' },
+          el('div', { class: 'l1', text: bm.text }),
+          el('div', { class: 'l2', text: `${bm.title} · ${pct(bm.percent)} · ${new Date(bm.ts).toLocaleDateString('ru-RU')}` })),
+        el('button', { class: 'icon-btn', 'aria-label': 'Удалить закладку', onclick: (e) => {
+          e.stopPropagation();
+          state.rec.bookmarks = state.rec.bookmarks.filter((x) => x.id !== bm.id);
+          library.save(state.rec).catch(() => {});
+          updateBookmarkUi();
+          render();
+        } }, iconEl('i-trash')));
+      row.addEventListener('click', () => go({ ch: bm.ch, b: bm.b, o: bm.o, f: bm.f }));
+      row.addEventListener('keydown', (e) => e.key === 'Enter' && row.click());
+      list.append(row);
     }
   };
+  function render() {
+    list.replaceChildren();
+    tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.id === panel.tab)));
+    panel.setTitle(panel.tab === 'toc' ? 'Содержание' : 'Закладки');
+    if (panel.tab === 'toc') renderToc();
+    else renderBm();
+  }
+  panel.refresh = () => panel.tab === 'bm' && render();
   render();
 }
 
-// ---- оглавление
-function openToc() {
-  const sheet = openSheet({ title: 'Содержание' });
-  const toc = state.book.toc;
-  let cur = -1;
-  toc.forEach((t, i) => {
-    if (t.ch <= reader.ch) cur = i;
-  });
-  toc.forEach((t, i) => {
-    const row = el(
-      'button',
-      { class: 'list-item toc-item' + (i === cur ? ' current' : ''), style: `--lvl:${Math.min(t.level || 0, 4)}`, onclick: async () => {
-        sheet.close();
-        setMenu(false);
-        await reader.jump({ ch: t.ch, id: t.id });
-      } },
-      el('div', { class: 'main' }, el('div', { class: 'l1', text: t.title || `Часть ${i + 1}` })),
-    );
-    sheet.body.append(row);
-  });
-  sheet.body.querySelector('.current')?.scrollIntoView({ block: 'center' });
+// ---- поиск: строка над ползунком в нижней панели, переход к предыдущему/следующему слову
+const find = { on: false, q: '', hits: [], idx: -1, abort: null, timer: 0 };
+
+function openFind() {
+  if (!state.rec) return;
+  find.on = true;
+  $('#findbar').hidden = false;
+  setMenu(true);
+  if (!find.layer) {
+    find.layer = true;
+    pushLayer(() => {
+      find.layer = false;
+      closeFind(true);
+    }, 'find');
+  }
+  setTimeout(() => $('#find-input').focus(), 80);
+}
+function closeFind(fromLayer) {
+  if (!find.on) return;
+  find.on = false;
+  find.abort?.abort();
+  find.hits = [];
+  find.idx = -1;
+  find.q = '';
+  $('#findbar').hidden = true;
+  $('#find-input').value = '';
+  $('#find-count').textContent = '';
+  reader.clearFind();
+  if (!fromLayer && find.layer) {
+    find.layer = false;
+    const i = layers.findIndex((l) => l.kind === 'find');
+    if (i === layers.length - 1) closeTopLayer();
+    else if (i >= 0) layers.splice(i, 1);
+  }
+}
+const hitsForChapter = (ch) => find.hits.filter((h) => h.ch === ch);
+
+function updateFindCount() {
+  $('#find-count').textContent = find.hits.length ? `${find.idx >= 0 ? find.idx + 1 : '–'} / ${find.hits.length}${find.hits.length >= 2000 ? '+' : ''}` : find.q ? '0' : '';
 }
 
-// ---- поиск
-function openSearch() {
-  let abort = null;
-  const sheet = openSheet({ title: 'Поиск по книге', onClose: () => abort?.abort() });
-  const input = el('input', { type: 'search', placeholder: 'Что искать?', autocomplete: 'off', enterkeyhint: 'search' });
-  const info = el('div', { class: 'search-info' });
-  const list = el('div');
-  sheet.body.append(el('div', { class: 'search-box' }, input), info, list);
-  setTimeout(() => input.focus(), 60);
+async function runFind() {
+  const q = $('#find-input').value.trim();
+  find.abort?.abort();
+  find.q = q;
+  find.hits = [];
+  find.idx = -1;
+  reader.setHits(null);
+  updateFindCount();
+  if (q.length < 2) {
+    $('#find-count').textContent = q ? 'мин. 2' : '';
+    return;
+  }
+  const abort = (find.abort = new AbortController());
+  $('#find-count').textContent = '…';
+  await reader.search(q, { signal: abort.signal, limit: 2000, onResult: (r) => find.hits.push(r) });
+  if (abort.signal.aborted) return;
+  reader.setHits(hitsForChapter);
+  // ближайшее совпадение от текущего места
+  const pos = reader.getPos();
+  let i = find.hits.findIndex((h) => h.ch > pos.ch || (h.ch === pos.ch && (h.b > pos.b || (h.b === pos.b && h.o >= (pos.o || 0)))));
+  if (i < 0) i = 0;
+  if (find.hits.length) await gotoHit(i);
+  else updateFindCount();
+}
 
-  const run = async () => {
-    const q = input.value.trim();
-    abort?.abort();
-    list.replaceChildren();
-    if (q.length < 2) {
-      info.textContent = q ? 'Введите хотя бы 2 символа' : '';
-      return;
-    }
-    abort = new AbortController();
-    const mine = abort;
-    let n = 0;
-    info.textContent = 'Ищу…';
-    const total = await reader.search(q, {
-      signal: mine.signal,
-      onProgress: (f) => {
-        if (!mine.signal.aborted && f < 1) info.textContent = `Ищу… ${Math.round(f * 100)}% · найдено: ${n}`;
-      },
-      onResult: (r) => {
-        n++;
-        const before = r.snippet.slice(0, r.hitAt);
-        const hit = r.snippet.slice(r.hitAt, r.hitAt + r.len);
-        const after = r.snippet.slice(r.hitAt + r.len);
-        const row = el(
-          'button',
-          { class: 'list-item', onclick: async () => {
-            sheet.close();
-            setMenu(false);
-            await reader.jump({ ch: r.ch, b: r.b, o: r.o });
-            const block = reader.blocks[r.b];
-            if (block) reader.flash(block, r.o, r.len);
-          } },
-          el('div', { class: 'main' }, el('div', { class: 'l1' }, before, el('mark', { text: hit }), after), el('div', { class: 'l2', text: state.book.titleFor(r.ch) })),
-        );
-        list.append(row);
-      },
-    });
-    if (!mine.signal.aborted) info.textContent = total ? `Найдено: ${total}${total >= 300 ? '+ (показаны первые 300)' : ''}` : 'Ничего не найдено';
-  };
-  let t;
-  input.addEventListener('input', () => {
-    clearTimeout(t);
-    t = setTimeout(run, 450);
-  });
-  input.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-      clearTimeout(t);
-      run();
-    }
-  });
+async function gotoHit(i) {
+  if (!find.hits.length) return;
+  find.idx = (i + find.hits.length) % find.hits.length;
+  const h = find.hits[find.idx];
+  updateFindCount();
+  await reader.jump({ ch: h.ch, b: h.b, o: h.o }, { remember: false });
+  const block = reader.blocks[h.b];
+  if (block) reader.flash(block, h.o, h.len);
+  reader.setHits(hitsForChapter);
 }
 
 // ---- о программе
@@ -654,7 +837,7 @@ function openAbout() {
       <li>свайп влево/вправо — листание;</li>
       <li>клавиатура: <kbd>←</kbd> <kbd>→</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd> <kbd>Пробел</kbd>, <kbd>M</kbd> — меню, <kbd>B</kbd> — закладка, <kbd>+</kbd>/<kbd>−</kbd> — размер шрифта, <kbd>F</kbd> — во весь экран.</li>
     </ul>
-    <p style="color:var(--ui-muted);font-size:13px">Текстуры тем оформления взяты из оригинального приложения AlReader (Neverland Co).</p>`;
+    `;
 }
 
 // ============================================================ привязки =====
@@ -668,43 +851,52 @@ $('#file-input').addEventListener('change', (e) => {
   if (f) importFile(f);
 });
 
-$('#b-library').addEventListener('click', () => closeTopLayer());
-$('#b-toc').addEventListener('click', openToc);
-$('#b-bookmarks').addEventListener('click', openBookmarks);
-$('#b-search').addEventListener('click', openSearch);
-$('#b-settings').addEventListener('click', () => openSettings());
-$('#b-addbm').addEventListener('click', addBookmark);
+$('#b-library').addEventListener('click', () => leaveReader());
+$('#b-toc').addEventListener('click', () => openLeft('toc'));
+$('#b-bookmarks').addEventListener('click', () => openLeft('bm'));
+$('#b-search').addEventListener('click', () => (find.on ? closeFind() : openFind()));
+$('#b-settings').addEventListener('click', () => (panels.right ? panels.right.close() : openSettings()));
+$('#b-addbm').addEventListener('click', toggleBookmark);
+$('#find-close').addEventListener('click', () => closeFind());
+$('#find-next').addEventListener('click', () => gotoHit(find.idx + 1));
+$('#find-prev').addEventListener('click', () => gotoHit(find.idx - 1));
+$('#find-input').addEventListener('input', () => {
+  clearTimeout(find.timer);
+  find.timer = setTimeout(runFind, 450);
+});
+$('#find-input').addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter') return;
+  clearTimeout(find.timer);
+  if (find.q === $('#find-input').value.trim() && find.hits.length) gotoHit(find.idx + (e.shiftKey ? -1 : 1));
+  else runFind();
+});
 $('#b-prevch').addEventListener('click', () => reader.skipChapter(-1));
 $('#b-nextch').addEventListener('click', () => reader.skipChapter(1));
 $('#b-back').addEventListener('click', () => reader.goBack());
 $('#note-close').addEventListener('click', () => ($('#note').hidden = true));
 
-$('#b-tts').addEventListener('click', toggleTts);
 $('#b-profile').addEventListener('click', nextProfile);
-$('#b-ttsstop').addEventListener('click', () => tts.stop());
 
 const seek = $('#seek');
 seek.addEventListener('input', () => ($('#seek-label').textContent = pct(seek.value / 1000)));
 seek.addEventListener('change', () => reader.goPercent(seek.value / 1000));
 
-// Полноэкранный режим (там, где доступен)
-if (document.fullscreenEnabled) {
+// Полноэкранный режим (в приложении — скрывает строку состояния и кнопки навигации)
+if (NATIVE || document.fullscreenEnabled) {
   const b = $('#b-full');
   b.hidden = false;
   b.addEventListener('click', toggleFullscreen);
 }
-function toggleFullscreen() {
-  if (!document.fullscreenEnabled) return;
-  if (document.fullscreenElement) document.exitFullscreen();
-  else document.documentElement.requestFullscreen().catch(() => {});
-}
+document.addEventListener('fullscreenchange', () => {
+  if (!NATIVE) state.full = !!document.fullscreenElement;
+});
 
 // Клавиатура
 document.addEventListener('keydown', (e) => {
   if (readerEl.hidden || e.ctrlKey || e.metaKey || e.altKey) return;
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
   if (e.key === 'Escape') {
-    if (hasDialog()) return closeTopLayer();
+    if (hasDialog() || layers.length > 1) return handleBack();
     if (!$('#note').hidden) return ($('#note').hidden = true);
     return setMenu(!state.menu);
   }
@@ -746,7 +938,7 @@ document.addEventListener('keydown', (e) => {
     case 'B':
     case 'и':
     case 'И':
-      addBookmark();
+      toggleBookmark();
       break;
     case 'f':
     case 'F':

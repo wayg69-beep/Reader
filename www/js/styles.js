@@ -21,11 +21,17 @@ export function buildStyleCss(styles, s) {
     if (st.left > 0) own.push(`margin-left:${st.left}em`);
     if (st.right > 0) own.push(`margin-right:${st.right}em`);
     if (st.lh > 0) own.push(`line-height:${st.lh}`);
+    if (st.outline > 0) own.push(`-webkit-text-stroke:${st.outline * 2}px ${st.outlineColor || s.colorBg}`, 'paint-order:stroke fill');
+    if (st.shadow > 0) own.push(`text-shadow:${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow}px ${st.shadowColor || 'rgba(0,0,0,.55)'}`);
     if (st.align) text.push(`text-align:${st.align}`);
     if (st.indent >= 0) text.push(`text-indent:${st.indent}em`);
     const decl = [...own, ...text];
     if (decl.length) out.push(`${def.sel.join(',')}{${decl.join(';')}}`);
     if (def.inner && text.length) out.push(`${def.inner.join(',')}{${text.join(';')}}`);
   }
+  const mix = (c, n) => `color-mix(in srgb, ${c} ${n}%, transparent)`;
+  out.push(`#reader ::selection{background:${mix(s.colorSelection || '#7fb2ff', 60)};color:inherit}`);
+  out.push(`::highlight(hits){background-color:${mix(s.colorFound || '#7fd6c2', 60)}}`);
+  out.push(`::highlight(found){background-color:${mix(s.colorFoundCur || '#ff9d5c', 90)}}`);
   return out.join('\n');
 }

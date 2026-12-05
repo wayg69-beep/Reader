@@ -14,25 +14,10 @@ export const FONTS = [
   ['cursive', 'Рукописный'],
 ];
 
-export const SKINS = [
-  ['', 'Без текстуры'],
-  ['oldpaper-light', 'Старая бумага'],
-  ['sand-light', 'Песок'],
-  ['pargeting-light', 'Штукатурка'],
-  ['marble-light', 'Мрамор'],
-  ['granite-light', 'Гранит'],
-  ['wood', 'Дерево'],
-  ['wood-light', 'Дерево светлое'],
-  ['wood-dark', 'Дерево тёмное'],
-  ['leather-dark', 'Кожа'],
-  ['leather2-dark', 'Кожа 2'],
-  ['paper-dark', 'Тёмная бумага'],
-];
-
 const LINK_L = '#1a5fb4';
 const LINK_D = '#8ab4f8';
-const t = (id, name, text, bg, skin = '', link = null) => ({
-  id, name, text, bg, skin, link: link || (isDark(bg) ? LINK_D : LINK_L),
+const t = (id, name, text, bg, link = null) => ({
+  id, name, text, bg, link: link || (isDark(bg) ? LINK_D : LINK_L), std: true,
 });
 function isDark(hex) {
   const n = parseInt(hex.slice(1), 16);
@@ -40,41 +25,37 @@ function isDark(hex) {
   return lum < 128;
 }
 
-/** Готовые темы (копируют цвета и текстуру в текущий профиль) */
+/** Готовые темы: их можно менять и добавлять свои (хранятся в настройках). */
 export const THEMES = [
   t('paper', 'Бумага', '#1f1d1a', '#fbf8f1'),
   t('white', 'Белая', '#111111', '#ffffff'),
   t('sepia', 'Сепия', '#3b2f1e', '#f4ecd8'),
+  t('warm', 'Тёплая', '#3a2a1a', '#f1dfbd'),
+  t('mint', 'Мята', '#1e2d28', '#dcebe3'),
   t('gray', 'Серая', '#1c1c1c', '#d9d9d9'),
   t('dim', 'Тёмная', '#cfcfcf', '#1c1c1e'),
+  t('graphite', 'Графит', '#c9ccd1', '#2b2f36'),
+  t('bluenight', 'Синяя ночь', '#c8d3ea', '#141b2d'),
+  t('moss', 'Мох', '#d4dcc8', '#1f2a22'),
+  t('coffee', 'Кофе', '#e8d9c4', '#2d211a'),
   t('night', 'Ночь', '#9a9a9a', '#000000'),
-  t('oldpaper', 'Старая бумага', '#2b2412', '#c3b16b', 'oldpaper-light'),
-  t('sand', 'Песок', '#2b2412', '#c6b980', 'sand-light'),
-  t('pargeting', 'Штукатурка', '#2b2412', '#bdae86', 'pargeting-light'),
-  t('marble', 'Мрамор', '#1f1d1a', '#e3e0d8', 'marble-light'),
-  t('granite', 'Гранит', '#1d241b', '#dae7d5', 'granite-light'),
-  t('wood', 'Дерево', '#f1e3c8', '#6c4923', 'wood'),
-  t('woodlight', 'Дерево светлое', '#f1e3c8', '#5a412e', 'wood-light'),
-  t('wooddark', 'Дерево тёмное', '#d8c9a8', '#241a12', 'wood-dark'),
-  t('leather', 'Кожа', '#d6cdb8', '#2b2720', 'leather-dark'),
-  t('leather2', 'Кожа 2', '#d6cdb8', '#322e25', 'leather2-dark'),
-  t('paperdark', 'Тёмная бумага', '#d0d0d0', '#393939', 'paper-dark'),
 ];
 
 // ---------------------------------------------------------------- стили элементов
 const S = (size, extra = {}) => ({
-  size, font: '', color: '', align: '', bold: '', italic: '', spacing: 0, left: 0, right: 0, indent: -1, lh: 0, ...extra,
+  size, font: '', color: '', align: '', bold: '', italic: '', spacing: 0, left: 0, right: 0, indent: -1, lh: 0,
+  outline: 0, outlineColor: '', shadow: 0, shadowColor: '', ...extra,
 });
 
 export const STYLE_DEFS = [
-  { id: 'title', label: 'Заголовок', sel: ['#flow h1', '#flow h2', '#flow h3', '#flow h4', '#flow h5', '#flow h6'], def: S(135, { align: 'center', bold: 'yes', indent: 0, lh: 1.2 }) },
-  { id: 'subtitle', label: 'Подзаголовок', sel: ['#flow p.subtitle'], def: S(100, { align: 'center', bold: 'yes', indent: 0 }) },
-  { id: 'annotation', label: 'Аннотация', sel: ['#flow .annotation'], inner: ['#flow .annotation p'], def: S(92, { indent: 0 }) },
-  { id: 'epigraph', label: 'Эпиграф', sel: ['#flow .epigraph'], inner: ['#flow .epigraph p'], def: S(100, { italic: 'yes', left: 3, indent: 0 }) },
-  { id: 'author', label: 'Автор (подпись)', sel: ['#flow p.author'], def: S(100, { align: 'right', italic: 'yes', indent: 0 }) },
-  { id: 'cite', label: 'Цитата', sel: ['#flow .cite'], inner: ['#flow .cite p'], def: S(100, { left: 1.5, indent: 0 }) },
-  { id: 'poem', label: 'Стихи', sel: ['#flow .poem'], inner: ['#flow .poem p', '#flow .poem p.v'], def: S(100, { align: 'left', left: 1.5, indent: 0 }) },
-  { id: 'code', label: 'Код и форматированный текст', sel: ['#flow code', '#flow pre'], def: S(90, { indent: 0 }) },
+  { id: 'title', label: 'Заголовок', sel: ['.book h1', '.book h2', '.book h3', '.book h4', '.book h5', '.book h6'], def: S(135, { align: 'center', bold: 'yes', indent: 0, lh: 1.2 }) },
+  { id: 'subtitle', label: 'Подзаголовок', sel: ['.book p.subtitle'], def: S(100, { align: 'center', bold: 'yes', indent: 0 }) },
+  { id: 'annotation', label: 'Аннотация', sel: ['.book .annotation'], inner: ['.book .annotation p'], def: S(92, { indent: 0 }) },
+  { id: 'epigraph', label: 'Эпиграф', sel: ['.book .epigraph'], inner: ['.book .epigraph p'], def: S(100, { italic: 'yes', left: 3, indent: 0 }) },
+  { id: 'author', label: 'Автор (подпись)', sel: ['.book p.author'], def: S(100, { align: 'right', italic: 'yes', indent: 0 }) },
+  { id: 'cite', label: 'Цитата', sel: ['.book .cite'], inner: ['.book .cite p'], def: S(100, { left: 1.5, indent: 0 }) },
+  { id: 'poem', label: 'Стихи', sel: ['.book .poem'], inner: ['.book .poem p', '.book .poem p.v'], def: S(100, { align: 'left', left: 1.5, indent: 0 }) },
+  { id: 'code', label: 'Код и форматированный текст', sel: ['.book code', '.book pre'], def: S(90, { indent: 0 }) },
   { id: 'note', label: 'Окно сносок', sel: ['#note-body'], inner: ['#note-body p'], def: S(100, { indent: 0 }) },
 ];
 
@@ -99,7 +80,6 @@ export const ACTIONS = [
   ['brightup', 'Ярче'],
   ['brightdown', 'Темнее'],
   ['profile', 'Следующий профиль (день/ночь)'],
-  ['tts', 'Озвучка вкл/выкл'],
   ['fullscreen', 'Полный экран'],
   ['back', 'Вернуться после перехода по ссылке'],
   ['start', 'В начало книги'],
@@ -117,10 +97,13 @@ const STATUS_TAP = [['zone', 'Как обычный тап по зоне'], ...A
 export const GLOBAL_DEFAULTS = {
   profile: 0,
   mode: 'pages',
-  animation: 'slide',
+  animation: 'flip',
   uiTheme: 'auto',
   keepAwake: false,
-  ttsRate: 1,
+  profileCount: 4,
+  cycle: [true, true, false, false, false, false],
+  autoFull: false,
+  themes: THEMES.map((x) => ({ ...x })),
   // тапы 3×3: ряд за рядом (верх, середина, низ)
   taps: ['prev', 'menu', 'next', 'prev', 'menu', 'next', 'prev', 'next', 'next'],
   longs: Array(9).fill('none'),
@@ -141,8 +124,9 @@ export const PROFILE_DEFAULTS = {
   name: 'Профиль',
   fontFamily: FONTS[0][0], fontSize: 20, weight: 400, bold: false, italic: false,
   lineHeight: 1.45, letterSpacing: 0, wordSpacing: 0, textOpacity: 100,
-  colorText: '#1f1d1a', colorBg: '#fbf8f1', colorLink: LINK_L, colorHeading: '', colorStatus: '', skin: '',
-  brightness: 100,
+  colorText: '#1f1d1a', colorBg: '#fbf8f1', colorLink: LINK_L, colorHeading: '', colorStatus: '',
+  colorSelection: '#7fb2ff', colorFound: '#7fd6c2', colorFoundCur: '#ff9d5c',
+  brightness: 0,
   marginTop: 18, marginBottom: 18, marginLeft: 22, marginRight: 22,
   columns: 'auto', colGap: 40,
   align: 'justify', hyphens: true, indent: 1.4, para: 0, emptyLine: 1,
@@ -153,9 +137,9 @@ export const PROFILE_DEFAULTS = {
 export function makeProfiles() {
   const mk = (name, themeId) => {
     const th = THEMES.find((x) => x.id === themeId);
-    return { ...structuredClone(PROFILE_DEFAULTS), name, colorText: th.text, colorBg: th.bg, colorLink: th.link, skin: th.skin };
+    return { ...structuredClone(PROFILE_DEFAULTS), name, colorText: th.text, colorBg: th.bg, colorLink: th.link };
   };
-  return [mk('День', 'paper'), mk('Ночь', 'night'), mk('Сепия', 'sepia'), mk('Дерево', 'wood')];
+  return [mk('День', 'paper'), mk('Ночь', 'night'), mk('Сепия', 'sepia'), mk('Серая', 'gray'), mk('Тёмная', 'dim'), mk('Белая', 'white')];
 }
 
 // ---------------------------------------------------------------- экраны настроек
@@ -168,7 +152,7 @@ const emf = (v) => Number(v).toFixed(1) + ' em';
 
 export const PAGES = [
   {
-    id: 'colors', title: 'Профили и цвета', hint: 'Профиль, готовые темы, цвета текста и фона, текстура, яркость',
+    id: 'colors', title: 'Профили и цвета', hint: 'Профили, темы, цвета текста и фона, выделение, яркость',
     items: [
       { type: 'profile' },
       { type: 'section', label: 'Готовые темы' },
@@ -180,8 +164,12 @@ export const PAGES = [
       { type: 'color', key: 'colorHeading', label: 'Заголовки', optional: true },
       { type: 'color', key: 'colorStatus', label: 'Строка состояния', optional: true },
       R('textOpacity', 'Прозрачность текста', 30, 100, 1, pctf),
-      SEL('skin', 'Текстура фона', SKINS),
-      R('brightness', 'Яркость экрана', 20, 100, 1, pctf),
+      { type: 'section', label: 'Выделение и поиск' },
+      { type: 'color', key: 'colorSelection', label: 'Выделенный текст' },
+      { type: 'color', key: 'colorFound', label: 'Найденные слова' },
+      { type: 'color', key: 'colorFoundCur', label: 'Текущее найденное слово' },
+      { type: 'section', label: 'Яркость' },
+      R('brightness', 'Яркость экрана (в этом профиле)', 0, 100, 1, (v) => (v ? v + '%' : 'системная')),
     ],
   },
   {
@@ -208,7 +196,7 @@ export const PAGES = [
     id: 'page', title: 'Страница и колонки', hint: 'Режим чтения, количество колонок, поля, листание',
     items: [
       SEL('mode', 'Режим чтения', [['pages', 'Страницы'], ['scroll', 'Прокрутка']]),
-      SEL('animation', 'Анимация листания', [['slide', 'Сдвиг'], ['fade', 'Появление'], ['none', 'Без анимации']]),
+      SEL('animation', 'Анимация листания', [['flip', 'Как в книге (1–2 колонки)'], ['slide', 'Сдвиг'], ['fade', 'Появление'], ['none', 'Без анимации']]),
       SEL('columns', 'Колонок на странице', [['auto', 'Автоматически (2 на широком экране)'], ['1', '1'], ['2', '2'], ['3', '3']]),
       R('colGap', 'Расстояние между колонками', 10, 120, 1, pxf),
       { type: 'section', label: 'Поля' },
@@ -260,14 +248,14 @@ export const PAGES = [
     ],
   },
   {
-    id: 'misc', title: 'Экран и прочее', hint: 'Оформление приложения, подсветка, озвучка',
+    id: 'misc', title: 'Экран и прочее', hint: 'Оформление приложения, экран',
     items: [
       SEL('uiTheme', 'Оформление приложения', [['auto', 'Как в системе'], ['light', 'Светлое'], ['dark', 'Тёмное']]),
       SW('keepAwake', 'Не гасить экран при чтении'),
-      R('ttsRate', 'Скорость озвучки', 0.5, 2, 0.1, (v) => Number(v).toFixed(1) + '×'),
+      SW('autoFull', 'Полный экран при открытии книги'),
     ],
   },
-  { id: 'backup', title: 'Резервная копия настроек', hint: 'Сохранить и восстановить все профили и жесты', items: [{ type: 'backup' }] },
+  { id: 'backup', title: 'Резервная копия настроек', hint: 'Сохранить настройки в файл и загрузить из файла', items: [{ type: 'backup' }] },
 ];
 
 export const STYLE_FIELDS = [
@@ -281,5 +269,9 @@ export const STYLE_FIELDS = [
   ['left', 'Левый отступ', { type: 'range', min: 0, max: 8, step: 0.1, fmt: emf }],
   ['right', 'Правый отступ', { type: 'range', min: 0, max: 8, step: 0.1, fmt: emf }],
   ['indent', 'Красная строка', { type: 'range', min: -1, max: 5, step: 0.1, fmt: (v) => (v < 0 ? 'как в тексте' : emf(v)) }],
+  ['outline', 'Обводка (толщина)', { type: 'range', min: 0, max: 4, step: 0.25, fmt: (v) => (v ? v + ' px' : 'нет') }],
+  ['outlineColor', 'Цвет обводки', { type: 'color', optional: true }],
+  ['shadow', 'Тень (размытие)', { type: 'range', min: 0, max: 12, step: 0.5, fmt: (v) => (v ? v + ' px' : 'нет') }],
+  ['shadowColor', 'Цвет тени', { type: 'color', optional: true }],
   ['lh', 'Межстрочное расстояние', { type: 'range', min: 0, max: 2.6, step: 0.05, fmt: (v) => (v <= 0 ? 'как в тексте' : Number(v).toFixed(2)) }],
 ];

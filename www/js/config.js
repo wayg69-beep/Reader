@@ -20,6 +20,10 @@ class Config {
     this.g = merge(structuredClone(GLOBAL_DEFAULTS), saved?.g);
     const defaults = makeProfiles();
     this.profiles = defaults.map((p, i) => merge(p, saved?.profiles?.[i]));
+    // v3: яркость стала настоящей яркостью устройства, 0 = системная; старые значения сбрасываем
+    if (saved && !(saved.v >= 3)) for (const p of this.profiles) p.brightness = 0;
+    this.g.profileCount = Math.min(6, Math.max(1, this.g.profileCount | 0 || 4));
+    delete this.g.ttsRate;
     this.g.profile = Math.min(Math.max(0, this.g.profile | 0), this.profiles.length - 1);
   }
 
@@ -50,11 +54,11 @@ class Config {
   }
 
   save() {
-    prefs.set('cfg2', { g: this.g, profiles: this.profiles });
+    prefs.set('cfg2', { v: 3, g: this.g, profiles: this.profiles });
   }
 
   exportJson() {
-    return JSON.stringify({ app: 'alreader-web', version: 2, g: this.g, profiles: this.profiles }, null, 1);
+    return JSON.stringify({ app: 'alreader-web', version: 3, v: 3, g: this.g, profiles: this.profiles }, null, 1);
   }
 
   importJson(text) {

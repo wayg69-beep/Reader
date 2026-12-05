@@ -2,12 +2,15 @@
 import { el } from './util.js';
 import { cfg } from './config.js';
 import { ACTIONS, FONTS, PAGES, STYLE_DEFS, STYLE_FIELDS, THEMES } from './settings.js';
+import { colorField } from './colorpicker.js';
+import { saveTextFile } from './native.js';
 
 const CELL_ARROWS = ['↖', '↑', '↗', '←', '●', '→', '↙', '↓', '↘'];
 
 export function createSettingsUI(ctx) {
   return function openSettings(startPage) {
-    const sheet = ctx.openSheet({ title: 'Настройки', back: true });
+    let editingTheme = null;
+    const sheet = ctx.openPanel({ side: 'right', title: 'Настройки', back: true, peek: true });
     const stack = [];
     let current = null;
 
@@ -20,7 +23,10 @@ export function createSettingsUI(ctx) {
       const v = Number(cfg.get(it.key));
       const out = el('span', { class: 'val', text: it.fmt(v) });
       const input = el('input', { type: 'range', min: it.min, max: it.max, step: it.step, value: v, 'aria-label': it.label });
+      const fill = () => input.style.setProperty('--p', ((input.value - it.min) / (it.max - it.min)) * 100 + '%');
+      fill();
       input.addEventListener('input', () => {
+        fill();
         const n = Number(input.value);
         cfg.set(it.key, n);
         out.textContent = it.fmt(n);
@@ -62,68 +68,128 @@ export function createSettingsUI(ctx) {
     }
 
     function colorEl(it) {
-      const val = cfg.get(it.key);
-      const auto = it.optional && !val;
-      const input = el('input', { type: 'color', value: val || cfg.get('colorText') || '#000000', 'aria-label': it.label });
-      const wrap = el('div', { class: 'color-wrap' + (auto ? ' auto' : '') }, input);
-      input.addEventListener('input', () => {
-        cfg.set(it.key, input.value);
-        wrap.classList.remove('auto');
-        commit();
+      const row = colorField({
+        label: it.label,
+        value: cfg.get(it.key) || '',
+        optional: it.optional,
+        fallback: it.key.endsWith('colorBg') ? '#ffffff' : cfg.get('colorText') || '#000000',
+        memKey: `${cfg.g.profile}:${it.key}`,
+        onChange: (hex) => {
+          cfg.set(it.key, hex);
+          commit();
+        },
+        onReset: () => {
+          cfg.set(it.key, '');
+          commit();
+        },
       });
-      if (it.optional) {
-        wrap.append(
-          el('button', {
-            class: 'mini-btn',
-            text: auto ? 'авто' : 'сбросить',
-            onclick: () => {
-              cfg.set(it.key, '');
-              commit();
-              render(current);
-            },
-          }),
-        );
-      }
-      return el('div', { class: 'set-row' }, el('label', { text: it.label }), wrap);
+      return el('div', { class: 'set-row cfrow' }, row);
     }
 
+    const applyTheme = (t) => {
+      cfg.set('colorText', t.text);
+      cfg.set('colorBg', t.bg);
+      cfg.set('colorLink', t.link);
+      cfg.set('colorHeading', '');
+      cfg.set('colorStatus', '');
+      commit();
+    };
+
     function presetsEl() {
+      const themes = cfg.g.themes;
       const grid = el('div', { class: 'themes' });
-      for (const t of THEMES) {
-        const sw = el('div', {
-          class: 'sw',
-          style: `background-color:${t.bg};color:${t.text};${t.skin ? `background-image:url(skins/${t.skin}.png)` : ''}`,
-          text: 'Аа',
-        });
-        const active = cfg.get('colorBg') === t.bg && cfg.get('colorText') === t.text && cfg.get('skin') === t.skin;
+      for (const t of themes) {
+        const active = cfg.get('colorBg') === t.bg && cfg.get('colorText') === t.text;
         grid.append(
           el(
-            'button',
-            {
-              class: 'theme',
-              'aria-pressed': String(active),
-              onclick: () => {
-                cfg.set('colorText', t.text);
-                cfg.set('colorBg', t.bg);
-                cfg.set('colorLink', t.link);
-                cfg.set('skin', t.skin);
-                cfg.set('colorHeading', '');
-                cfg.set('colorStatus', '');
-                commit();
-                render(current);
+            'div',
+            { class: 'theme', 'aria-pressed': String(active) },
+            el(
+              'button',
+              {
+                class: 'sw',
+                style: `background:${t.bg};color:${t.text}`,
+                'aria-label': 'Применить тему ' + t.name,
+                onclick: () => {
+                  applyTheme(t);
+                  rerender();
+                },
               },
-            },
-            sw,
+              'Аа',
+              el('u', { style: `color:${t.link}`, text: 'ссылка' }),
+            ),
             el('small', { text: t.name }),
+            el('button', {
+              class: 'theme-edit',
+              'aria-label': 'Изменить тему ' + t.name,
+              onclick: () => {
+                applyTheme(t);
+                editingTheme = editingTheme === t.id ? null : t.id;
+                rerender();
+              },
+            }, ctx.iconEl('i-edit')),
           ),
         );
       }
-      return el('div', { class: 'set-row col' }, grid);
+      const box = [el('div', { class: 'set-row col' }, grid)];
+      const cur = themes.find((t) => t.id === editingTheme);
+      if (cur) {
+        const live = (key) => (hex) => {
+          cur[key] = hex;
+          cfg.set({ text: 'colorText', bg: 'colorBg', link: 'colorLink' }[key], hex);
+          commit();
+          cfg.save();
+        };
+        const name = el('input', { class: 'text-input', value: cur.name, maxlength: 24, 'aria-label': 'Название темы' });
+        name.addEventListener('change', () => {
+          cur.name = name.value.trim() || cur.name;
+          cfg.save();
+          rerender();
+        });
+        const def = THEMES.find((x) => x.id === cur.id);
+        box.push(
+          el('div', { class: 'edit-card' },
+            el('b', { text: 'Тема «' + cur.name + '»' }),
+            name,
+            colorField({ label: 'Текст', value: cur.text, memKey: `t:${cur.id}:text`, onChange: live('text') }),
+            colorField({ label: 'Фон', value: cur.bg, memKey: `t:${cur.id}:bg`, onChange: live('bg') }),
+            colorField({ label: 'Ссылки', value: cur.link, memKey: `t:${cur.id}:link`, onChange: live('link') }),
+            el('div', { class: 'set-actions tight' },
+              el('button', { class: 'btn', onclick: () => { editingTheme = null; rerender(); } }, 'Готово'),
+              def ? el('button', { class: 'btn', onclick: () => {
+                Object.assign(cur, def);
+                applyTheme(cur);
+                cfg.save();
+                rerender();
+              } }, 'Вернуть стандартную') : null,
+              !def ? el('button', { class: 'btn danger', onclick: () => {
+                cfg.g.themes = cfg.g.themes.filter((x) => x !== cur);
+                editingTheme = null;
+                cfg.save();
+                rerender();
+              } }, 'Удалить') : null,
+            ),
+          ),
+        );
+      }
+      box.push(
+        el('div', { class: 'set-actions' },
+          el('button', { class: 'btn', onclick: () => {
+            const t = { id: 'u' + Date.now().toString(36), name: 'Моя тема ' + (themes.filter((x) => !x.std && !THEMES.some((d) => d.id === x.id)).length + 1), text: cfg.get('colorText'), bg: cfg.get('colorBg'), link: cfg.get('colorLink') };
+            cfg.g.themes.push(t);
+            editingTheme = t.id;
+            cfg.save();
+            rerender();
+          } }, ctx.iconEl('i-plus'), 'Сохранить текущие цвета как тему'),
+        ),
+      );
+      return box;
     }
 
     function profileEl() {
+      const n = cfg.g.profileCount;
       const seg = el('div', { class: 'seg' });
-      cfg.profiles.forEach((p, i) =>
+      cfg.profiles.slice(0, n).forEach((p, i) =>
         seg.append(
           el('button', {
             text: p.name || `Профиль ${i + 1}`,
@@ -131,7 +197,7 @@ export function createSettingsUI(ctx) {
             onclick: () => {
               cfg.set('profile', i);
               commit();
-              render(current);
+              rerender();
             },
           }),
         ),
@@ -140,13 +206,38 @@ export function createSettingsUI(ctx) {
       name.addEventListener('change', () => {
         cfg.set('name', name.value.trim() || 'Профиль');
         commit();
-        render(current);
+        rerender();
+      });
+      const count = el(
+        'select',
+        { 'aria-label': 'Количество профилей' },
+        [1, 2, 3, 4, 5, 6].map((k) => el('option', { value: k, text: String(k), selected: k === n })),
+      );
+      count.addEventListener('change', () => {
+        cfg.g.profileCount = Number(count.value);
+        if (cfg.g.profile >= cfg.g.profileCount) cfg.set('profile', 0);
+        commit();
+        rerender();
+      });
+      const cycle = el('div', { class: 'cycle' });
+      cfg.profiles.slice(0, n).forEach((p, i) => {
+        const input = el('input', { type: 'checkbox', checked: !!cfg.g.cycle[i], 'aria-label': p.name });
+        input.addEventListener('change', () => {
+          const next = [...cfg.g.cycle];
+          next[i] = input.checked;
+          cfg.g.cycle = next;
+          cfg.save();
+        });
+        cycle.append(el('label', { class: 'chk' }, input, el('span', { text: p.name || `Профиль ${i + 1}` })));
       });
       return [
         sectionEl('Профиль (всё ниже относится к выбранному профилю)'),
         el('div', { class: 'set-row col' }, seg),
         el('div', { class: 'set-row col' }, el('label', { text: 'Название профиля' }), name),
-        el('div', { class: 'set-help', text: 'Профили хранят шрифт, цвета, поля и колонки. Быстро переключаются кнопкой с солнцем в меню чтения.' }),
+        el('div', { class: 'set-row' }, el('label', { text: 'Сколько профилей доступно' }), count),
+        sectionEl('Переключаются кнопкой с солнцем'),
+        el('div', { class: 'set-row col' }, cycle),
+        el('div', { class: 'set-help', text: 'Профиль хранит шрифт, цвета, поля, колонки и яркость. Кнопка с солнцем в меню чтения переходит по отмеченным профилям по кругу.' }),
       ];
     }
 
@@ -180,7 +271,7 @@ export function createSettingsUI(ctx) {
           cfg.set('fontFamily', `"UF ${name}"`);
           commit();
           ctx.toast('Шрифт добавлен');
-          render(current);
+          rerender();
         } catch {
           ctx.toast('Не удалось загрузить шрифт');
         }
@@ -193,7 +284,7 @@ export function createSettingsUI(ctx) {
             onclick: async () => {
               await ctx.fonts.clear();
               ctx.toast('Свои шрифты удалены');
-              render(current);
+              rerender();
             },
           }, 'Удалить свои шрифты'),
         );
@@ -202,39 +293,46 @@ export function createSettingsUI(ctx) {
     }
 
     function backupEl() {
-      const area = el('textarea', { class: 'text-input', spellcheck: 'false', 'aria-label': 'Настройки в формате JSON' });
-      area.value = cfg.exportJson();
-      const apply = () => {
+      const pick = el('input', { type: 'file', accept: '.json,application/json,text/plain', hidden: true });
+      pick.addEventListener('change', async () => {
+        const f = pick.files[0];
+        pick.value = '';
+        if (!f) return;
         try {
-          cfg.importJson(area.value);
+          cfg.importJson(await f.text());
           commit();
-          ctx.toast('Настройки применены');
-          render(current);
+          ctx.toast('Настройки загружены');
+          rerender();
         } catch (e) {
-          ctx.toast(e.message || 'Не удалось прочитать настройки');
+          ctx.toast(e.message || 'Не удалось прочитать файл настроек', 4000);
         }
-      };
+      });
       return [
-        el('div', { class: 'set-help', text: 'Скопируйте текст ниже, чтобы сохранить настройки. Чтобы восстановить — вставьте сохранённый текст и нажмите «Применить».' }),
-        el('div', { class: 'set-row col' }, area),
+        el('div', { class: 'set-help', text: 'Все профили, темы, цвета, жесты и стили сохраняются в один файл. Его можно положить в любую папку и позже загрузить обратно.' }),
         el(
           'div',
           { class: 'set-actions' },
-          el('button', { class: 'btn', onclick: async () => {
+          el('button', { class: 'btn primary', onclick: async () => {
+            const d = new Date();
+            const pad = (x) => String(x).padStart(2, '0');
+            const name = `alreader-settings-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}.json`;
             try {
-              await navigator.clipboard.writeText(area.value);
-              ctx.toast('Скопировано');
-            } catch {
-              area.select();
-              ctx.toast('Выделено — скопируйте вручную');
+              if (await saveTextFile(name, 'application/json', cfg.exportJson())) ctx.toast('Файл с настройками сохранён');
+            } catch (e) {
+              ctx.toast(e.message || 'Не удалось сохранить файл', 4000);
             }
-          } }, 'Скопировать'),
-          el('button', { class: 'btn primary', onclick: apply }, 'Применить'),
+          } }, 'Сохранить в файл…'),
+          el('button', { class: 'btn', onclick: () => pick.click() }, 'Загрузить из файла…'),
+          pick,
+        ),
+        el(
+          'div',
+          { class: 'set-actions' },
           el('button', { class: 'btn danger', onclick: () => {
             if (!confirm('Сбросить все настройки, профили и жесты?')) return;
             cfg.reset();
             commit();
-            render(current);
+            rerender();
           } }, 'Сбросить всё'),
         ),
       ];
@@ -265,7 +363,7 @@ export function createSettingsUI(ctx) {
         case 'select': return [selectEl(it)];
         case 'font': return [fontEl(it)];
         case 'color': return [colorEl(it)];
-        case 'presets': return [presetsEl()];
+        case 'presets': return presetsEl();
         case 'profile': return profileEl();
         case 'grid': return [gridEl(it)];
         case 'userfonts': return [userFontsEl()];
@@ -286,10 +384,16 @@ export function createSettingsUI(ctx) {
           { type: 'custom', build: () => el('div', { class: 'set-actions' }, el('button', { class: 'btn', onclick: () => {
             cfg.set(`styles.${id}`, { ...def.def });
             commit();
-            render(current);
+            rerender();
           } }, 'Вернуть стандартные значения')) },
         ],
       };
+    }
+
+    function rerender() {
+      const top = sheet.body.scrollTop;
+      render(current);
+      sheet.body.scrollTop = top;
     }
 
     function render(pageId) {

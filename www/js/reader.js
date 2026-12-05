@@ -18,6 +18,7 @@ export class Reader {
       toast: o.onToast || (() => {}),
       history: o.onHistory || (() => {}),
       chapter: o.onChapter || (() => {}),
+      page: o.onPage || (() => {}),
     };
     this.s = null;
     this.book = null;
@@ -69,7 +70,6 @@ export class Reader {
     r.setProperty('--fgc', s.textOpacity < 100 ? `color-mix(in srgb, ${fg} ${s.textOpacity}%, transparent)` : fg);
     r.setProperty('--link', s.colorLink);
     r.setProperty('--stc', s.colorStatus || fg);
-    r.setProperty('--tex', s.skin ? `url("skins/${s.skin}.png")` : 'none');
     r.setProperty('--fs', s.fontSize + 'px');
     r.setProperty('--lh', s.lineHeight);
     r.setProperty('--ff', s.fontFamily);
@@ -123,6 +123,7 @@ export class Reader {
     this.visible = false;
     this.book?.dispose?.();
     this.book = null;
+    this._finishFx();
     this.flow.innerHTML = '';
     this.blocks = [];
   }
@@ -141,6 +142,7 @@ export class Reader {
     await this._imagesReady();
     if (token !== this._token) return;
     this._paginate();
+    this._paintHits();
     this.cb.chapter(ch);
     if (opts.atEnd) this.goPage(this.s.mode === 'scroll' ? Infinity : this.pages - 1, false);
     else if (opts.id && this.goId(opts.id)) {
@@ -309,17 +311,111 @@ export class Reader {
       return this._changed();
     }
     p = clamp(p, 0, this.pages - 1);
-    const anim = animate && this.page !== p ? this.s.animation : 'none';
+    this._finishFx();
+    const from = this.page;
+    const want = animate && from !== p ? this.s.animation : 'none';
+    if (want === 'flip' && Math.abs(p - from) === 1 && this._flip(from, p)) {
+      this.page = p;
+      return this._changed();
+    }
+    const anim = want === 'flip' ? 'slide' : want;
     this.flow.style.transition = anim === 'slide' ? 'transform .2s ease-out' : 'none';
     this.flow.style.transform = `translate3d(${-p * this.step}px,0,0)`;
     if (anim === 'fade') this.flow.animate?.([{ opacity: 0.1 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
     this.page = p;
-    this._clearHighlight();
     this._changed();
+  }
+
+  _finishFx() {
+    this._fx?.();
+  }
+
+  /**
+   * Листание «как в книге» для одной и двух колонок.
+   * Разворот a|b: лист (передняя сторона — страница a, обратная — страница b) поворачивается вокруг корешка.
+   * Для двух колонок корешок — середина разворота, для одной — левый край страницы.
+   */
+  _flip(from, to) {
+    const n = this.cols;
+    if (n > 2 || !this.flow.animate) return false;
+    if (this.flow.getElementsByTagName('*').length > 7000) return false;
+    const a = Math.min(from, to);
+    const b = a + 1;
+    const fwd = to > from;
+    const { pw, step, H } = this;
+    const two = n === 2;
+    const half = two ? pw / 2 : pw;
+    const fx = document.createElement('div');
+    fx.className = 'flipfx';
+    fx.style.cssText = `width:${pw}px;height:${H}px;perspective:${Math.round(pw * 2.2)}px;perspective-origin:${two ? half : 0}px 50%`;
+    const face = (page, offset, width, cls) => {
+      const d = document.createElement('div');
+      d.className = 'ff ' + cls;
+      d.style.width = width + 'px';
+      const c = this.flow.cloneNode(true);
+      c.removeAttribute('id');
+      c.classList.add('clone');
+      c.style.transition = 'none';
+      c.style.transform = `translate3d(${-(page * step + offset)}px,0,0)`;
+      const sh = document.createElement('div');
+      sh.className = 'sh';
+      d.append(c, sh);
+      return d;
+    };
+    const paper = () => {
+      const d = document.createElement('div');
+      d.className = 'ff back paper';
+      d.style.width = half + 'px';
+      const sh = document.createElement('div');
+      sh.className = 'sh';
+      d.append(sh);
+      return d;
+    };
+    const leaf = document.createElement('div');
+    leaf.className = 'leaf';
+    leaf.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
+    const front = face(a, two ? half : 0, half, 'front');
+    const back = two ? face(b, 0, half, 'back') : paper();
+    leaf.append(front, back);
+    const castShadow = document.createElement('div');
+    castShadow.className = 'cast';
+    castShadow.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
+    if (two) {
+      const old = face(a, 0, half, 'oldleft');
+      fx.append(old);
+    }
+    fx.append(castShadow, leaf);
+    // под листом должна быть «будущая» страница b
+    const baseTo = fwd ? b : b; // и вперёд, и назад подложка — разворот b
+    this.flow.style.transition = 'none';
+    this.flow.style.transform = `translate3d(${-baseTo * step}px,0,0)`;
+    this.viewport.append(fx);
+
+    const opts = { duration: 520, easing: 'cubic-bezier(.4,0,.25,1)', fill: 'forwards', direction: fwd ? 'normal' : 'reverse' };
+    const anims = [
+      leaf.animate([{ transform: 'rotateY(0deg)' }, { transform: 'rotateY(-180deg)' }], opts),
+      front.lastChild.animate([{ opacity: 0 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0.55 }], opts),
+      back.lastChild.animate([{ opacity: 0.55 }, { opacity: 0.55, offset: 0.5 }, { opacity: 0 }], opts),
+      castShadow.animate([{ opacity: 0 }, { opacity: 0.7, offset: 0.45 }, { opacity: 0 }], opts),
+    ];
+    if (two) anims.push(fx.firstChild.lastChild.animate([{ opacity: 0 }, { opacity: 0, offset: 0.5 }, { opacity: 0.45 }], opts));
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      this._fx = null;
+      anims.forEach((x) => x.cancel());
+      fx.remove();
+      this.flow.style.transform = `translate3d(${-to * step}px,0,0)`;
+    };
+    this._fx = finish;
+    anims[0].finished.then(finish, () => {});
+    return true;
   }
 
   _changed(immediate) {
     this._updateStatus();
+    this.cb.page();
     if (immediate) this._emitPos.flush();
     else this._emitPos();
   }
@@ -447,69 +543,82 @@ export class Reader {
     return t.length > len ? t.slice(0, len).trimEnd() + '…' : t;
   }
 
-  /** Тексты блоков от текущей позиции до конца главы — для озвучки. */
-  ttsQueue() {
-    const pos = this.getPos();
-    const start = pos ? pos.b : 0;
-    const out = [];
-    for (let i = start; i < this.blocks.length; i++) {
-      let t = this.blocks[i].textContent.replace(/\s+/g, ' ').trim();
-      if (i === start && pos?.o) t = t.slice(pos.o).trim();
-      if (t) out.push({ b: i, text: t });
+  _rangeFor(block, offset, length) {
+    const rg = rangeAtOffset(block, offset);
+    const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    let n;
+    let sum = 0;
+    const end = offset + length;
+    while ((n = w.nextNode())) {
+      const len = n.nodeValue.length;
+      if (sum + len >= end) {
+        rg.setEnd(n, end - sum);
+        break;
+      }
+      sum += len;
     }
-    return out;
+    return rg;
   }
 
-  revealBlock(b) {
-    const block = this.blocks[b];
-    if (!block) return;
-    const rect = block.getClientRects()[0] || block.getBoundingClientRect();
-    if (this.s.mode === 'scroll') {
-      const vr = this.viewport.getBoundingClientRect();
-      if (rect.top < vr.top || rect.bottom > vr.bottom) this._scrollToRect(rect);
-    } else {
-      const p = this._pageOfRect(rect);
-      if (p !== this.page) this.goPage(p);
-    }
-  }
-
-  setReading(b) {
-    this._clearHighlight();
-    const block = this.blocks[b];
-    if (!block || !globalThis.CSS?.highlights || typeof Highlight === 'undefined') return;
-    const r = document.createRange();
-    r.selectNodeContents(block);
-    CSS.highlights.set('speaking', new Highlight(r));
-  }
-
+  /** Подсветка текущего найденного слова. */
   flash(block, offset, length) {
     if (!globalThis.CSS?.highlights || typeof Highlight === 'undefined') return;
     try {
-      const rg = rangeAtOffset(block, offset);
-      const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-      // расширяем диапазон до нужной длины
-      let n;
-      let sum = 0;
-      const end = offset + length;
-      while ((n = w.nextNode())) {
-        const len = n.nodeValue.length;
-        if (sum + len >= end) {
-          rg.setEnd(n, end - sum);
-          break;
-        }
-        sum += len;
-      }
-      CSS.highlights.set('found', new Highlight(rg));
+      CSS.highlights.set('found', new Highlight(this._rangeFor(block, offset, length)));
     } catch {
       /* подсветка необязательна */
     }
   }
 
+  /** Подсветка всех совпадений в текущей главе: provider(ch) -> [{b, o, len}]. */
+  setHits(provider) {
+    this._hitsProvider = provider;
+    this._paintHits();
+  }
+
+  _paintHits() {
+    const H = globalThis.CSS?.highlights;
+    if (!H || typeof Highlight === 'undefined') return;
+    H.delete('hits');
+    const list = this._hitsProvider?.(this.ch);
+    if (!list?.length) return;
+    const ranges = [];
+    for (const h of list.slice(0, 1500)) {
+      const block = this.blocks[h.b];
+      if (!block) continue;
+      try {
+        ranges.push(this._rangeFor(block, h.o, h.len));
+      } catch {
+        /* пропускаем */
+      }
+    }
+    if (ranges.length) H.set('hits', new Highlight(...ranges));
+  }
+
+  clearFind() {
+    this._hitsProvider = null;
+    this._clearHighlight();
+  }
+
   _clearHighlight() {
     if (globalThis.CSS?.highlights) {
       CSS.highlights.delete('found');
-      CSS.highlights.delete('speaking');
+      CSS.highlights.delete('hits');
     }
+  }
+
+  /** Страница, на которой находится позиция (только в постраничном режиме и в текущей главе), иначе null. */
+  pageOfPos(pos) {
+    if (!this.book || pos.ch !== this.ch) return null;
+    const block = this.blocks[pos.b];
+    if (!block) return null;
+    const range = rangeAtOffset(block, pos.o || 0);
+    const rect = [...range.getClientRects()].find((r) => r.width + r.height > 0) || block.getBoundingClientRect();
+    if (this.s.mode === 'scroll') {
+      const vr = this.viewport.getBoundingClientRect();
+      return rect.top >= vr.top - 2 && rect.top < vr.bottom ? 0 : null;
+    }
+    return this._pageOfRect(rect);
   }
 
   /** Поиск по всей книге. Вызывает onResult для каждого совпадения. */

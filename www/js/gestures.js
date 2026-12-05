@@ -10,7 +10,15 @@ export function attachGestures(stage, h) {
   const center = (t) => ({ x: (t[0].clientX + t[1].clientX) / 2, y: (t[0].clientY + t[1].clientY) / 2 });
   const hasLong = () => h.config().longs.some((a) => a !== 'none');
 
-  stage.classList.toggle('no-select', false);
+  const syncSelect = () => stage.classList.toggle('no-select', hasLong());
+  syncSelect();
+  h.syncSelect = syncSelect;
+  stage.addEventListener('contextmenu', (e) => {
+    if (hasLong()) e.preventDefault();
+  });
+  stage.addEventListener('selectstart', (e) => {
+    if (hasLong()) e.preventDefault();
+  });
 
   stage.addEventListener('touchstart', (e) => {
     clearTimeout(longTimer);
@@ -23,9 +31,11 @@ export function attachGestures(stage, h) {
         edge: fx < EDGE ? 'L' : fx > 1 - EDGE ? 'R' : null, tune: null, long: false, fired: false,
       };
       if (hasLong()) {
+        syncSelect();
         longTimer = setTimeout(() => {
           if (g && !g.moved && !g.multi) {
             g.long = true;
+            try { getSelection().removeAllRanges(); } catch { /* ignore */ }
             h.fired();
             h.longTap({ fx: (g.x - r.left) / r.width, fy: (g.y - r.top) / r.height });
           }
@@ -92,7 +102,10 @@ export function attachGestures(stage, h) {
       h.tune(cur.tune, 'end', (t.clientY - cur.y) / cur.r.height);
       return;
     }
-    if (cur.long) return;
+    if (cur.long) {
+      if (e.cancelable) e.preventDefault(); // не даём «долгому тапу» превратиться в клик
+      return;
+    }
     const dx = t.clientX - cur.x;
     const dy = t.clientY - cur.y;
     if (Date.now() - cur.time > 800) return;
@@ -103,7 +116,7 @@ export function attachGestures(stage, h) {
       h.fired();
       h.swipe(dy < 0 ? 'U' : 'D');
     }
-  }, { passive: true });
+  }, { passive: false });
 
   stage.addEventListener('touchcancel', () => {
     clearTimeout(longTimer);
