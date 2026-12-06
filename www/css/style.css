@@ -513,5 +513,5 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .flipfx .ff { will-change: transform; }
 .flipfx .leaf { will-change: transform; }
 .flipfx.pre { visibility: hidden; pointer-events: none; }
-.curlcv { position: absolute; left: 0; top: 0; z-index: 7; pointer-events: none; }
+.curlcv { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; }
 .curlcv[hidden] { display: none; }
