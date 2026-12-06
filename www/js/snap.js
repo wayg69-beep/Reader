@@ -83,6 +83,69 @@ function pageCss(ver) {
   return out;
 }
 
+// Самокалибровка: на каждом устройстве движок может класть текст внутри SVG-картинки на другой пиксель, чем
+// обычный (так рисуем основной текст, и он совпадает с живым). Рисуем пробную строку обоими способами и
+// сравниваем построчно — получаем сдвиг в физических пикселях.
+const dyCache = new Map();
+function svgDy(font, ls, lh, dpr) {
+  const key = [font, ls, lh, dpr].join('|');
+  let pr = dyCache.get(key);
+  if (pr) return pr;
+  pr = new Promise((resolve) => {
+    try {
+      const sample = 'Мнgй Hxp';
+      const asc = domAscent(font, ls, lh, sample);
+      if (asc == null) return resolve(0);
+      const w = 240;
+      const h = 120;
+      const css = `font:${font};letter-spacing:${ls};line-height:${lh || 'normal'};white-space:nowrap;position:absolute;left:10px;top:10px;color:#000;margin:0`;
+      const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="${esc(css)}">${sample}</div></foreignObject></svg>`;
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const W = Math.round(w * dpr);
+          const H = Math.round(h * dpr);
+          const a = document.createElement('canvas');
+          a.width = W; a.height = H;
+          const ca = a.getContext('2d', { willReadFrequently: true });
+          ca.drawImage(img, 0, 0, W, H);
+          const b = document.createElement('canvas');
+          b.width = W; b.height = H;
+          const cb = b.getContext('2d', { willReadFrequently: true });
+          cb.scale(dpr, dpr);
+          cb.font = font;
+          cb.letterSpacing = ls;
+          cb.textBaseline = 'alphabetic';
+          cb.fillStyle = '#000';
+          cb.fillText(sample, 10, Math.round((10 + asc) * dpr) / dpr);
+          const prof = (c) => {
+            const d = c.getImageData(0, 0, W, H).data;
+            const r = new Float64Array(H);
+            for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) r[y] += d[(y * W + x) * 4 + 3];
+            return r;
+          };
+          const pa = prof(ca);
+          const pb = prof(cb);
+          let best = 0;
+          let bestE = Infinity;
+          for (let d = -6; d <= 6; d++) {
+            let e = 0;
+            for (let y = 8; y < H - 8; y++) { const df = pa[y + d] - pb[y]; e += df * df; }
+            if (e < bestE) { bestE = e; best = d; }
+          }
+          // best>0: в SVG текст ниже на best пикселей; <0 — выше
+          resolve(best);
+        } catch { resolve(0); }
+      };
+      img.onerror = () => resolve(0);
+      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+    } catch { resolve(0); }
+  });
+  dyCache.set(key, pr);
+  return pr;
+}
+
 function hasFx(cs) {
   return parseFloat(cs.webkitTextStrokeWidth) > 0 || (cs.textShadow && cs.textShadow !== 'none');
 }
@@ -127,7 +190,9 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
     const h = Hh + pad * 2;
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}">${xhtml}</foreignObject></svg>`;
     const img = new Image();
-    img.onload = () => {
+    img.onload = async () => {
+      e.dy = await svgDy(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`, cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing, cs.lineHeight, dpr);
+      window.__svgDy = e.dy;
       e.img = img;
       e.pad = pad;
       reader._blockReady?.();
@@ -329,7 +394,7 @@ export function snapPage(reader, page, dpr) {
   ctx.clip();
   for (const b of list) {
     let drawn = false;
-    if (!all && (hasFx(getComputedStyle(b)) || /^H[1-6]$/.test(b.tagName)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
+    if (!all && hasFx(getComputedStyle(b)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
       const rr = b.getClientRects();
       if (rr.length === 1 && onPage(rr[0])) {
         // картинку кладём на целый физический пиксель, а дробную часть положения переносим внутрь неё —
@@ -342,7 +407,7 @@ export function snapPage(reader, page, dpr) {
         if (img) {
           const ent = [...blockImgs.values()].find((v) => v.img === img);
           const pad = ent?.pad ?? 24;
-          ctx.drawImage(img, x0 - pad, y0 - pad, Math.ceil(rr[0].width) + pad * 2, Math.ceil(rr[0].height) + pad * 2);
+          ctx.drawImage(img, x0 - pad, y0 - pad - (ent?.dy || 0) / dpr, Math.ceil(rr[0].width) + pad * 2, Math.ceil(rr[0].height) + pad * 2);
           drawn = true;
         }
       }
