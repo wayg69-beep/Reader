@@ -474,7 +474,7 @@ export class Reader {
   /** Показать снимок поверх живого текста (пока он меняется под ним). */
   _curlCover(A) {
     const c = this._curl;
-    c.setup(A, A, this.pw, this.H);
+    c.setup(A, A, this.pw, this.H, this.cols === 2);
     c.render(0);
     c.show();
   }
@@ -487,7 +487,7 @@ export class Reader {
     const c = this._curl;
     this._finishFx();
     const two = this.cols === 2;
-    c.setup(A, B, this.pw, this.H);
+    c.setup(A, B, this.pw, this.H, this.cols === 2);
     c.render(fwd ? 0 : 1);
     c.show();
     // живой текст переключаем сразу — он закрыт непрозрачным холстом
