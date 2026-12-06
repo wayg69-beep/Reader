@@ -64,6 +64,8 @@ export class Reader {
 
   _applyStyle() {
     const s = this.s;
+    this._styleVer = (this._styleVer || 0) + 1;
+    this._dropPre();
     const r = this.root.style;
     const fg = s.colorText;
     r.setProperty('--bg', s.colorBg);
@@ -127,6 +129,7 @@ export class Reader {
     this.book = null;
     this._finishFx();
     this._dropCover();
+    this._dropPre();
     this.flow.innerHTML = '';
     this.blocks = [];
   }
@@ -153,6 +156,7 @@ export class Reader {
     }
     this.ch = ch;
     this._lastPos = null;
+    this._dropPre();
     this.flow.style.transition = 'none';
     this.flow.innerHTML = html;
     linkify(this.flow);
@@ -222,6 +226,7 @@ export class Reader {
 
   relayout(pos) {
     if (!this.book || !this.visible) return;
+    this._dropPre();
     pos = pos || this._lastPos || this.getPos();
     this._measure();
     this._paginate();
@@ -367,6 +372,13 @@ export class Reader {
   _flip(from, to) {
     if (this.cols > 2) return false;
     const a = Math.min(from, to);
+    const pre = this._pre;
+    this._pre = null;
+    if (pre && to > from && pre.key === this._preKey()) {
+      pre.flip.start();
+      return true;
+    }
+    if (pre) pre.flip.fx.remove();
     return this._flipCore({
       earlier: { src: this.flow, page: a },
       later: { src: this.flow, page: a + 1 },
@@ -383,16 +395,53 @@ export class Reader {
    * earlier/later: { src: элемент-источник, page }, fwd — листаем вперёд, final — страница живого текста после
    * анимации (null — живой текст уже стоит как надо, например при смене главы).
    */
-  _flipCore({ earlier, later, fwd, final }) {
+  _flipCore(args) {
+    const f = this._buildFlip(args);
+    if (!f) return false;
+    f.start();
+    return true;
+  }
+
+  /** Лист для следующей страницы собираем заранее, в простое, — тогда в момент листания нет ни вёрстки, ни «подвисания». */
+  _prefetchFlip() {
+    clearTimeout(this._preTimer);
+    if (!this.book || !this.visible || this.s.mode === 'scroll' || !/^flip/.test(this.s.animation)) return;
+    if (this.cols > 2 || this.page >= this.pages - 1 || this._fx) return;
+    this._preTimer = setTimeout(() => {
+      if (this._fx || !this.book || this._pre) return;
+      const key = this._preKey();
+      const flip = this._buildFlip({
+        earlier: { src: this.flow, page: this.page },
+        later: { src: this.flow, page: this.page + 1 },
+        fwd: true,
+        final: this.page + 1,
+      });
+      if (flip) this._pre = { key, flip };
+    }, 220);
+  }
+
+  _preKey() {
+    return [this.ch, this.page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, this.s.animation].join('|');
+  }
+
+  _dropPre() {
+    clearTimeout(this._preTimer);
+    if (this._pre) {
+      this._pre.flip.fx.remove();
+      this._pre = null;
+    }
+  }
+
+  _buildFlip({ earlier, later, fwd, final }) {
     const n = this.cols;
-    if (n > 2 || !this.flow.animate) return false;
+    if (n > 2 || !this.flow.animate) return null;
     const count = this.flow.getElementsByTagName('*').length;
-    if (count > 7000) return false;
+    if (count > 7000) return null;
     const two = n === 2;
     const { pw, step, H } = this;
     const half = two ? pw / 2 : pw;
     // чем тяжелее глава, тем меньше полосок (каждая — копия текста): 1 полоска — плоский лист
-    let S = Math.min(7, Math.floor(24000 / (count * (two ? 2 : 1))));
+    let S = Math.min(6, Math.floor(12000 / (count * (two ? 2 : 1))));
     if (S < 3 || this.s.animation === 'flip1') S = 1;
     const w = half / S;
 
@@ -407,19 +456,25 @@ export class Reader {
       c.style.transform = `translate3d(${-(side.page * step + offset)}px,0,0)`;
       return c;
     };
+    const strips = [];
+    let parent = fx;
+    const shade2 = (cls) => {
+      const d = document.createElement('div');
+      d.className = 'sh ' + cls;
+      return d;
+    };
     const mk = (cls, width, content) => {
       const d = document.createElement('div');
       d.className = 'ff ' + cls;
       d.style.width = width + 'px';
-      const sh = document.createElement('div');
-      sh.className = 'sh';
       if (content) d.append(content);
-      d.append(sh);
+      const l = shade2('l');
+      const r = shade2('r');
+      d.append(l, r);
+      d.shL = l;
+      d.shR = r;
       return d;
     };
-
-    const strips = [];
-    let parent = fx;
     for (let k = 0; k < S; k++) {
       const strip = document.createElement('div');
       strip.className = 'leaf';
@@ -428,14 +483,18 @@ export class Reader {
       const back = two ? mk('back', w + 1, clone(later, half - (k + 1) * w)) : mk('back paper', w + 1, null);
       strip.append(front, back);
       parent.append(strip);
-      strips.push({ strip, front: front.lastChild, back: back.lastChild });
+      strips.push({ strip, front, back });
       parent = strip;
     }
     const cast = document.createElement('div');
     cast.className = 'cast';
     cast.style.cssText = `left:${two ? half : 0}px;width:${half}px`;
     fx.prepend(cast);
-    if (two) fx.prepend(mk('oldleft', half, clone(earlier, 0)));
+    let oldLeft = null;
+    if (two) {
+      oldLeft = mk('oldleft', half, clone(earlier, 0));
+      fx.prepend(oldLeft);
+    }
     // подложка — «поздний» разворот: либо живой текст, либо его снимок (если живой уже другой главы)
     let revealLive = null;
     if (later.src === this.flow) {
@@ -446,26 +505,27 @@ export class Reader {
     } else {
       const base = mk('base', pw, clone(later, 0));
       base.style.left = '0';
+      base.shL.remove();
+      base.shR.remove();
       fx.prepend(base);
     }
+    fx.classList.add('pre'); // скрыт, пока не начнётся листание
     this.viewport.append(fx);
-    // два кадра на прорисовку листа, затем открываем то, что под ним
-    requestAnimationFrame(() =>
-      requestAnimationFrame(() => {
-        if (done) return;
-        revealLive?.();
-        this._dropCover();
-      }),
-    );
 
+    const start = () => {
+    fx.classList.remove('pre');
+    // Вся анимация — на композиторе (transform и opacity), заранее рассчитанные ключевые кадры:
+    // главный поток не участвует, поэтому лист не «замирает», даже если страница занята вёрсткой.
     const BEND = 46; // максимальный изгиб, градусов
     const DUR = 560;
+    const N = 28;
     const ease = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
-    const t0 = performance.now();
-    let raf = 0;
-    let done = false;
-    const oldLeftSh = two ? fx.querySelector('.oldleft .sh') : null;
-    const frame = (p) => {
+    const shade = (d) => 0.5 * Math.abs(Math.sin((d * Math.PI) / 180));
+    const kf = { strip: strips.map(() => []), fl: strips.map(() => []), fr: strips.map(() => []), bl: strips.map(() => []), br: strips.map(() => []), cast: [], old: [] };
+    for (let i = 0; i <= N; i++) {
+      const u = i / N;
+      const e = ease(u);
+      const p = fwd ? e : 1 - e;
       const deg = 180 * p;
       const bend = BEND * Math.sin(Math.PI * p);
       const per = S > 1 ? bend / (S - 1) : 0;
@@ -474,47 +534,62 @@ export class Reader {
       strips.forEach((st, k) => {
         if (k > 0) abs += per;
         A.push(abs);
-        st.strip.style.transform = `rotateY(${-(k === 0 ? abs : per)}deg)`;
+        kf.strip[k].push({ offset: u, transform: `rotateY(${-(k === 0 ? abs : per)}deg)` });
       });
-      // тень плавно меняется вдоль всего изгиба: на стыках полосок значения совпадают
-      const shade = (d) => 0.5 * Math.abs(Math.sin((d * Math.PI) / 180));
       const J = [shade(A[0]), ...A.slice(1).map((v, k) => shade((v + A[k]) / 2)), shade(A[S - 1])];
       strips.forEach((st, k) => {
-        const c0 = `rgba(0,0,0,${J[k].toFixed(3)})`;
-        const c1 = `rgba(0,0,0,${J[k + 1].toFixed(3)})`;
-        st.front.style.background = `linear-gradient(to right,${c0},${c1})`;
-        st.back.style.background = `linear-gradient(to left,${c0},${c1})`;
+        kf.fl[k].push({ offset: u, opacity: J[k] });
+        kf.fr[k].push({ offset: u, opacity: J[k + 1] });
+        // обратная сторона отражена: её левый край — внешний край полоски
+        kf.bl[k].push({ offset: u, opacity: J[k + 1] });
+        kf.br[k].push({ offset: u, opacity: J[k] });
       });
-      cast.style.opacity = (0.75 * Math.sin(Math.PI * p)).toFixed(3);
-      if (oldLeftSh) oldLeftSh.style.opacity = (p > 0.5 ? 0.5 * Math.pow((p - 0.5) * 2, 2) : 0).toFixed(3);
-    };
+      kf.cast.push({ offset: u, opacity: 0.75 * Math.sin(Math.PI * p) });
+      kf.old.push({ offset: u, opacity: p > 0.5 ? 0.5 * Math.pow((p - 0.5) * 2, 2) : 0 });
+    }
+    const opts = { duration: DUR, easing: 'linear', fill: 'forwards' };
+    const anims = [];
+    strips.forEach((st, k) => {
+      anims.push(st.strip.animate(kf.strip[k], opts));
+      anims.push(st.front.shL.animate(kf.fl[k], opts), st.front.shR.animate(kf.fr[k], opts));
+      anims.push(st.back.shL.animate(kf.bl[k], opts), st.back.shR.animate(kf.br[k], opts));
+    });
+    anims.push(cast.animate(kf.cast, opts));
+    if (oldLeft) {
+      oldLeft.shL.remove();
+      anims.push(oldLeft.shR.animate(kf.old, opts));
+    }
+
+    let done = false;
     const finish = () => {
       if (done) return;
       done = true;
-      cancelAnimationFrame(raf);
       this._fx = null;
+      anims.forEach((x) => x.cancel());
       if (revealLive && final == null) revealLive();
       if (final != null) this.flow.style.transform = `translate3d(${-final * step}px,0,0)`;
       this._dropCover();
       // убираем лист на следующем кадре, когда живой текст уже нарисован, — без мерцания
       requestAnimationFrame(() => fx.remove());
     };
-    const tick = (now) => {
-      const u = Math.min(1, (now - t0) / DUR);
-      const e = ease(u);
-      frame(fwd ? e : 1 - e);
-      if (u < 1) raf = requestAnimationFrame(tick);
-      else finish();
-    };
-    frame(fwd ? 0 : 1);
     this._fx = finish;
-    raf = requestAnimationFrame(tick);
-    return true;
+    anims[0].finished.then(finish, () => {});
+    // два кадра на прорисовку листа, затем открываем то, что под ним
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (done) return;
+        revealLive?.();
+        this._dropCover();
+      }),
+    );
+    };
+    return { fx, start };
   }
 
   _changed(immediate) {
     this._updateStatus();
     this.cb.page();
+    if (!this._fx && !this._pre) this._prefetchFlip();
     if (immediate) this._emitPos.flush();
     else this._emitPos();
   }
