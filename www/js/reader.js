@@ -477,7 +477,13 @@ export class Reader {
   }
 
   _snapKey(page, ch) {
-    return [ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1].join('|');
+    // положение области текста на экране тоже в ключе: поля/отступы могут измениться без перевёрстки
+    const sr = this.stage.getBoundingClientRect();
+    const vr = this.viewport.getBoundingClientRect();
+    return [
+      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1,
+      Math.round((vr.left - sr.left) * 100), Math.round((vr.top - sr.top) * 100), Math.round(sr.width * 100), Math.round(sr.height * 100),
+    ].join('|');
   }
 
   _snap(page, ch) {
@@ -487,7 +493,7 @@ export class Reader {
     if (cv) return cv;
     const saved = this._statusSave(page);
     try {
-      cv = snapPage(this, page, Math.min(2.5, window.devicePixelRatio || 1));
+      cv = snapPage(this, page, Math.min(3, window.devicePixelRatio || 1));
     } catch (e) {
       console.warn('snap', e);
       return null;

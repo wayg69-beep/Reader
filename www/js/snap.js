@@ -219,7 +219,8 @@ export function snapPage(reader, page, dpr) {
   const put = (st, str, rect) => {
     if (!str) return;
     const x = rect.left + tx;
-    const base = rect.top + ty + ascentOf(st.font, st.ls);
+    // базовую линию — на целый физический пиксель, как делает движок при отрисовке текста
+    const base = Math.round((rect.top + ty + ascentOf(st.font, st.ls)) * dpr) / dpr;
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
