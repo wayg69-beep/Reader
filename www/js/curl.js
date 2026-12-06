@@ -9,39 +9,32 @@ precision mediump float;
 #endif
 varying vec2 v;
 uniform sampler2D A, B;
-uniform float C, R, Two;
-uniform vec3 Paper;
+uniform vec2 P, D, S;   // точка сгиба (px, y вверх), направление, размер страницы
+uniform float R, On;
 const float PI = 3.14159265;
-vec3 tx(sampler2D t, float x, float y){ float u = Two > .5 ? (x + 1.) * .5 : x; return texture2D(t, vec2(u, y)).rgb; }
-vec3 back(float u, float y){ return Two > .5 ? tx(B, -u, y) : Paper; }
+vec3 pageA(vec2 u){ return texture2D(A, vec2(u.x / S.x, 1. - u.y / S.y)).rgb; }
+bool inside(vec2 u){ return u.x >= 0. && u.x <= S.x && u.y >= 0. && u.y <= S.y; }
 void main(){
-  float y = v.y;
-  float x = Two > .5 ? v.x * 2. - 1. : v.x;
-  float c = C, r = max(R, 1e-4);
-  float lift = smoothstep(0., .06, 1. - c);
-  vec3 col = x < 0. ? tx(A, x, y) : tx(B, x, y);
-  float xe = 2. * c + PI * r - 1.;                 // где оказывается свободный край листа
-  // тень от свёрнутой части на то, что под ней
-  if (x >= c + r * .2) col *= 1. - .34 * lift * exp(-(x - c - r) / (.09 + r * 1.3));
-  if (x < xe)          col *= 1. - .30 * lift * exp((x - xe) / (.07 + r * .8));
-  // ещё не поднятая часть листа (лицо)
-  if (x >= 0. && x < c) col = tx(A, x, y);
-  // обратная сторона: плоская часть поверх
-  if (x < c && x >= xe) {
-    float u = 2. * c + PI * r - x;
-    col = back(u, y) * (.97 - .05 * smoothstep(c - .3, c, x));
-  }
-  // валик
-  if (x >= c && x <= c + r) {
-    float s = clamp((x - c) / r, 0., 1.);
-    float a2 = PI - asin(s);
-    float u = c + r * a2;
-    if (u <= 1.) {
-      col = back(u, y) * (.86 + .14 * sin(a2));
-    } else {
-      float a = asin(s); float u1 = c + r * a;
-      col = tx(A, u1, y) * (.78 + .22 * cos(a));
-    }
+  vec2 q = vec2(v.x * S.x, (1. - v.y) * S.y);
+  if (On < .5) { gl_FragColor = vec4(texture2D(B, v).rgb, 1.); return; }
+  vec2 N = vec2(-D.y, D.x);
+  vec2 rel = q - P;
+  float xq = dot(rel, D), yq = dot(rel, N);
+  float r = max(R, 1e-3);
+  vec3 col = texture2D(B, v).rgb;
+  // мягкая тень валика на странице под ним
+  if (xq < -r) col *= 1. - .30 * exp((xq + r) / (r * .8 + 10.));
+  if (xq >= 0.) {
+    col = pageA(q);                                   // ещё не поднятая часть
+    vec2 u = P + D * (-xq - PI * r) + N * yq;         // обратная сторона плоской части (зеркально)
+    if (inside(u)) col = pageA(u);
+  } else if (xq >= -r) {
+    float s = asin(clamp(xq / r, -1., 1.));
+    float f = sqrt(clamp(xq / r + 1., 0., 1.)) * .9 + .1;   // затемнение на изгибе, как в harism
+    vec2 u1 = P + D * (r * s) + N * yq;                // лицевая сторона валика
+    if (inside(u1)) col = pageA(u1) * f;
+    vec2 u2 = P + D * (r * (-PI - s)) + N * yq;        // обратная сторона валика — поверх
+    if (inside(u2)) col = pageA(u2) * f;
   }
   gl_FragColor = vec4(col, 1.);
 }`;
@@ -86,7 +79,7 @@ export class PageCurl {
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       this.u = {};
-      for (const n of ['A', 'B', 'C', 'R', 'Two', 'Paper']) this.u[n] = gl.getUniformLocation(pr, n);
+      for (const n of ['A', 'B', 'P', 'D', 'S', 'R', 'On']) this.u[n] = gl.getUniformLocation(pr, n);
       this.tex = [0, 1].map((i) => {
         const t = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0 + i);
@@ -107,8 +100,8 @@ export class PageCurl {
     }
   }
 
-  /** A — ранняя страница (разворот), B — поздняя. canvas-снимки одного размера. */
-  setup(A, B, two, w, h, paper) {
+  /** A — страница, которая сворачивается, B — то, что под ней. canvas-снимки одного размера. */
+  setup(A, B, w, h) {
     const { gl, cv } = this;
     if (cv.width !== A.width || cv.height !== A.height) {
       cv.width = A.width;
@@ -116,22 +109,65 @@ export class PageCurl {
     }
     cv.style.width = w + 'px';
     cv.style.height = h + 'px';
+    this.w = w;
+    this.h = h;
     gl.viewport(0, 0, cv.width, cv.height);
     [A, B].forEach((src, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, this.tex[i]);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     });
-    gl.uniform1f(this.u.Two, two ? 1 : 0);
-    gl.uniform3f(this.u.Paper, paper[0], paper[1], paper[2]);
+    gl.uniform2f(this.u.S, w, h);
   }
 
-  /** t: 0 — видна ранняя страница, 1 — поздняя. */
-  render(t) {
-    const { gl } = this;
-    const R0 = 0.2;
-    gl.uniform1f(this.u.C, 1 - t);
-    gl.uniform1f(this.u.R, R0 * Math.sin(Math.PI * t));
+  /**
+   * Положение сгиба — по алгоритму CurlView из AlReader (harism PageCurl): «палец» идёт вдоль нижнего края
+   * справа налево и чуть поднимается, радиус валика ≈ 8% ширины, у корешка валик сходит на нет.
+   * t: 0 — видна страница A, 1 — страница B. y0 — откуда «взяли» страницу (0 — нижний угол).
+   */
+  render(t, y0 = 0) {
+    const { gl, w: W, h: H } = this;
+    const f = Math.min(100, 3 + 97 * t);
+    const A = Math.min(W, H) / 5;
+    let px = W - (f * W) / 100;
+    let py = A * Math.sin(((f * 1.8) * Math.PI) / 180);
+    let dx = px - W;
+    let dy = py - y0;
+    let r = (W / 3) * 0.252;
+    const L = Math.hypot(dx, dy);
+    let on = t < 0.9995 && L > 0 && px < W;
+    if (on) {
+      const half = Math.PI * r;
+      if (L >= half) {
+        r = Math.max(Math.min(px, r), 0);
+        py -= (dy * (L - half)) / 2 / L;
+      } else {
+        const k = (Math.sin(Math.sqrt(L / half) * Math.PI) * r) / L;
+        px += dx * k;
+        py += dy * k;
+      }
+      if (px < 0) px = 0;
+      if (dy !== 0) {
+        const fy = py + (px * dx) / dy;
+        if (dy < 0 && fy < H) {
+          dx = py - H;
+          dy = -px;
+        } else if (dy > 0 && fy > 0) {
+          dx = -py;
+          dy = px;
+        }
+      }
+      const n = Math.hypot(dx, dy);
+      if (n === 0) on = false;
+      else {
+        dx /= n;
+        dy /= n;
+      }
+    }
+    gl.uniform1f(this.u.On, on ? 1 : 0);
+    gl.uniform2f(this.u.P, px, py);
+    gl.uniform2f(this.u.D, dx, dy);
+    gl.uniform1f(this.u.R, r);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
 

@@ -474,7 +474,7 @@ export class Reader {
   /** Показать снимок поверх живого текста (пока он меняется под ним). */
   _curlCover(A) {
     const c = this._curl;
-    c.setup(A, A, this.cols === 2, this.pw, this.H, this._paperColor());
+    c.setup(A, A, this.pw, this.H);
     c.render(0);
     c.show();
   }
@@ -487,7 +487,7 @@ export class Reader {
     const c = this._curl;
     this._finishFx();
     const two = this.cols === 2;
-    c.setup(A, B, two, this.pw, this.H, this._paperColor());
+    c.setup(A, B, this.pw, this.H);
     c.render(fwd ? 0 : 1);
     c.show();
     // живой текст переключаем сразу — он закрыт непрозрачным холстом
@@ -496,11 +496,11 @@ export class Reader {
       this.flow.style.transform = `translate3d(${-final * this.step}px,0,0)`;
     }
     this._dropCover();
-    const D = 620;
+    const D = 700;
     let done = false;
     let raf = 0;
     let t0 = 0;
-    const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+    const ease = (k) => k; // как в AlReader: равномерно
     const finish = () => {
       if (done) return;
       done = true;
