@@ -64,6 +64,7 @@ export function snapPage(reader, page, dpr) {
   const list = blocksOnPage(reader.blocks, fr.left, x0, x1);
 
   const range = document.createRange();
+  const seen = new Set(); // текстовый узел не рисуем дважды (вложенные блоки)
   const styles = new Map();
   const ascents = new Map();
   const styleOf = (el) => {
@@ -114,23 +115,47 @@ export function snapPage(reader, page, dpr) {
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = 'miter';
+    ctx.miterLimit = 4;
     if (st.shadow) {
-      // тень canvas не масштабируется матрицей — переводим в пиксели вручную
+      // как в CSS: тень общая для букв и обводки и лежит под ними. Рисуем форму далеко за холстом,
+      // а тень смещаем обратно — виден только размытый контур, без самой формы.
+      const OFF = 20000;
+      const asc = ascentOf(st.font);
+      const pad = st.sw + 2;
+      const tw = Math.ceil(rect.width + st.size * 0.4 + pad * 2);
+      const th = Math.ceil(rect.height + pad * 2);
+      // форма «буквы + обводка» одним слоем, чтобы тень не накладывалась дважды
+      const tc = document.createElement('canvas');
+      tc.width = Math.ceil(tw * dpr);
+      tc.height = Math.ceil(th * dpr);
+      const t2 = tc.getContext('2d');
+      t2.scale(dpr, dpr);
+      t2.font = st.font;
+      t2.letterSpacing = st.ls;
+      t2.textBaseline = 'alphabetic';
+      t2.lineJoin = 'miter';
+      t2.miterLimit = 4;
+      t2.fillStyle = '#000';
+      t2.strokeStyle = '#000';
+      t2.lineWidth = st.sw;
+      if (st.sw > 0) t2.strokeText(str, pad, pad + asc);
+      t2.fillText(str, pad, pad + asc);
+      ctx.save();
       ctx.shadowColor = st.shadow.c;
-      ctx.shadowOffsetX = st.shadow.x * dpr;
+      ctx.shadowOffsetX = (st.shadow.x + OFF) * dpr;
       ctx.shadowOffsetY = st.shadow.y * dpr;
       ctx.shadowBlur = st.shadow.b * dpr;
+      ctx.drawImage(tc, x - pad - OFF, base - asc - pad, tw, th);
+      ctx.restore();
     }
     if (st.sw > 0) {
       ctx.lineWidth = st.sw;
       ctx.strokeStyle = st.sc;
       ctx.strokeText(str, x, base);
-      ctx.shadowColor = 'transparent';
     }
     ctx.fillStyle = st.color;
     ctx.fillText(str, x, base);
-    ctx.shadowColor = 'transparent';
     if (st.ul) {
       ctx.fillStyle = st.ulc || st.color;
       ctx.fillRect(x, base + Math.max(1.5, st.size * 0.1), rect.width, 1);
@@ -192,7 +217,8 @@ export function snapPage(reader, page, dpr) {
     });
     for (let n = walker.nextNode(); n; n = walker.nextNode()) {
       const text = n.nodeValue;
-      if (!text || !text.trim()) continue;
+      if (!text || !text.trim() || seen.has(n)) continue;
+      seen.add(n);
       // быстрый отсев: весь текстовый узел вне страницы
       range.selectNodeContents(n);
       const rects = range.getClientRects();
