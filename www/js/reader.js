@@ -466,6 +466,16 @@ export class Reader {
     };
   }
 
+  /** Картинка блока с обводкой/тенью дозагрузилась — пересобираем снимки. */
+  _blockReady() {
+    clearTimeout(this._blkTimer);
+    this._blkTimer = setTimeout(() => {
+      if (this._fx) return this._blockReady();
+      this._snaps?.clear();
+      this._prefetchSnaps();
+    }, 30);
+  }
+
   _snapKey(page, ch) {
     return [ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1].join('|');
   }

@@ -38,6 +38,111 @@ function blocksOnPage(blocks, base, x0, x1) {
   return out;
 }
 
+
+// ---- ascent браузера для шрифта: меряем самим движком вёрстки, а не canvas (на устройствах метрики расходятся)
+const ascCache = new Map();
+function domAscent(font, ls) {
+  const key = font + '|' + ls;
+  let a = ascCache.get(key);
+  if (a != null) return a;
+  const host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre;pointer-events:none';
+  const sp = document.createElement('span');
+  sp.style.cssText = `font:${font};letter-spacing:${ls};line-height:normal`;
+  const tn = document.createTextNode('Мgyй');
+  const probe = document.createElement('span');
+  probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
+  sp.append(tn, probe);
+  host.append(sp);
+  document.body.append(host);
+  const rg = document.createRange();
+  rg.selectNodeContents(tn);
+  a = probe.getBoundingClientRect().bottom - rg.getBoundingClientRect().top;
+  host.remove();
+  if (!(a > 0)) a = null;
+  if (a != null) ascCache.set(key, a);
+  return a;
+}
+
+// ---- блоки с обводкой/тенью рисуем «настоящим» движком: SVG foreignObject с копией блока.
+// Картинка готовится асинхронно; пока её нет, блок рисуется обычным способом (и снимок потом обновится).
+const blockImgs = new Map();
+let cssCache = { key: '', text: '' };
+function pageCss(ver) {
+  const key = ver + '|' + document.styleSheets.length;
+  if (cssCache.key === key) return cssCache.text;
+  let out = '';
+  for (const sh of document.styleSheets) {
+    try {
+      for (const r of sh.cssRules) out += r.cssText + '\n';
+    } catch {
+      /* чужой лист */
+    }
+  }
+  cssCache = { key, text: out };
+  return out;
+}
+
+function hasFx(cs) {
+  return parseFloat(cs.webkitTextStrokeWidth) > 0 || (cs.textShadow && cs.textShadow !== 'none');
+}
+
+function blockImage(reader, block, rect, dpr) {
+  if (/UF /.test(getComputedStyle(block).fontFamily)) return null; // пользовательский шрифт в SVG не доедет
+  const key = [reader._styleVer || 0, dpr, Math.round(rect.width), Math.round(rect.height), block.outerHTML].join('|');
+  const ent = blockImgs.get(key);
+  if (ent) return ent.img || null;
+  const e = { img: null };
+  blockImgs.set(key, e);
+  if (blockImgs.size > 80) blockImgs.delete(blockImgs.keys().next().value);
+  try {
+    const cs = getComputedStyle(block);
+    const sw = parseFloat(cs.webkitTextStrokeWidth) || 0;
+    const pad = Math.ceil(Math.max(24, sw + 40));
+    const W = Math.ceil(rect.width);
+    const Hh = Math.ceil(rect.height);
+    const root = reader.root.cloneNode(false);
+    root.removeAttribute('hidden');
+    root.style.cssText += `;position:relative;inset:auto;left:0;top:0;width:${W + pad * 2}px;height:${Hh + pad * 2}px;overflow:hidden;background:transparent;display:block`;
+    const chain = [];
+    for (let el = block.parentElement; el; el = el.parentElement) {
+      chain.unshift(el);
+      if (el === reader.flow) break;
+    }
+    let parent = root;
+    const css = document.createElement('style');
+    css.textContent = pageCss(reader._styleVer || 0);
+    root.append(css);
+    for (const el of chain) {
+      const c = el.cloneNode(false);
+      c.style.cssText += ';display:contents';
+      parent.append(c);
+      parent = c;
+    }
+    const bc = block.cloneNode(true);
+    bc.style.cssText += `;position:absolute;left:${pad}px;top:${pad}px;width:${rect.width}px;box-sizing:border-box;margin:0`;
+    parent.append(bc);
+    const xhtml = new XMLSerializer().serializeToString(root);
+    const w = W + pad * 2;
+    const h = Hh + pad * 2;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}">${xhtml}</foreignObject></svg>`;
+    const img = new Image();
+    img.onload = () => {
+      e.img = img;
+      e.pad = pad;
+      reader._blockReady?.();
+    };
+    img.onerror = () => {
+      e.img = null;
+      e.bad = true;
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  } catch (err) {
+    console.warn('blockImage', err);
+  }
+  return null;
+}
+
 export function snapPage(reader, page, dpr) {
   const { flow, pw, H, step } = reader;
   // снимок всего экрана читалки: поля, текст и строка статуса — как «страница» в AlReader
@@ -97,13 +202,16 @@ export function snapPage(reader, page, dpr) {
     styles.set(el, st);
     return st;
   };
-  const ascentOf = (font) => {
-    let a = ascents.get(font);
+  const ascentOf = (font, ls = '0px') => {
+    let a = ascents.get(font + '|' + ls);
+    if (a == null) {
+      a = domAscent(font, ls);
+    }
     if (a == null) {
       ctx.font = font;
       const m = ctx.measureText('Mgy');
       a = m.fontBoundingBoxAscent ?? (parseFloat(font.split(' ').find((p) => /px$/.test(p))) || 16) * 0.9;
-      ascents.set(font, a);
+      ascents.set(font + '|' + ls, a);
     }
     return a;
   };
@@ -111,7 +219,7 @@ export function snapPage(reader, page, dpr) {
   const put = (st, str, rect) => {
     if (!str) return;
     const x = rect.left + tx;
-    const base = rect.top + ty + ascentOf(st.font);
+    const base = rect.top + ty + ascentOf(st.font, st.ls);
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
@@ -121,7 +229,7 @@ export function snapPage(reader, page, dpr) {
       // как в CSS: тень общая для букв и обводки и лежит под ними. Рисуем форму далеко за холстом,
       // а тень смещаем обратно — виден только размытый контур, без самой формы.
       const OFF = 20000;
-      const asc = ascentOf(st.font);
+      const asc = ascentOf(st.font, st.ls);
       const pad = st.sw + 2;
       const tw = Math.ceil(rect.width + st.size * 0.4 + pad * 2);
       const th = Math.ceil(rect.height + pad * 2);
@@ -211,6 +319,20 @@ export function snapPage(reader, page, dpr) {
   ctx.rect(vr.left - sr.left, vr.top - sr.top, pw, H);
   ctx.clip();
   for (const b of list) {
+    let drawn = false;
+    if (!all && hasFx(getComputedStyle(b)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
+      const rr = b.getClientRects();
+      if (rr.length === 1 && onPage(rr[0])) {
+        const img = blockImage(reader, b, rr[0], dpr);
+        if (img) {
+          const ent = [...blockImgs.values()].find((v) => v.img === img);
+          const pad = ent?.pad ?? 24;
+          ctx.drawImage(img, rr[0].left + tx - pad, rr[0].top + ty - pad, Math.ceil(rr[0].width) + pad * 2, Math.ceil(rr[0].height) + pad * 2);
+          drawn = true;
+        }
+      }
+    }
+    if (drawn) continue;
     const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode: (n) =>
         n.nodeType === 1 ? (n !== b && BLOCKS.has(n.tagName) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP) : NodeFilter.FILTER_ACCEPT,
