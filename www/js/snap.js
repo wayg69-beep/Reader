@@ -41,15 +41,15 @@ function blocksOnPage(blocks, base, x0, x1) {
 
 // ---- ascent браузера для шрифта: меряем самим движком вёрстки, а не canvas (на устройствах метрики расходятся)
 const ascCache = new Map();
-function domAscent(font, ls) {
-  const key = font + '|' + ls;
+function domAscent(font, ls, lh, sample) {
+  const key = font + '|' + ls + '|' + lh + '|' + sample;
   let a = ascCache.get(key);
   if (a != null) return a;
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-9999px;top:0;visibility:hidden;white-space:pre;pointer-events:none';
   const sp = document.createElement('span');
-  sp.style.cssText = `font:${font};letter-spacing:${ls};line-height:normal`;
-  const tn = document.createTextNode('Мgyй');
+  sp.style.cssText = `font:${font};letter-spacing:${ls};line-height:${lh || 'normal'}`;
+  const tn = document.createTextNode(sample || 'Мgyй');
   const probe = document.createElement('span');
   probe.style.cssText = 'display:inline-block;width:0;height:0;vertical-align:baseline';
   sp.append(tn, probe);
@@ -197,21 +197,28 @@ export function snapPage(reader, page, dpr) {
       shadow,
       ul: (cs.textDecorationLine || '').includes('underline'),
       ulc: cs.textDecorationColor,
+      lh: cs.lineHeight,
       size: parseFloat(cs.fontSize) || 16,
     };
     styles.set(el, st);
     return st;
   };
-  const ascentOf = (font, ls = '0px') => {
-    let a = ascents.get(font + '|' + ls);
+  // «образец» текста для замера: набор шрифтов (основной/запасной) зависит от букв, а запасные шрифты
+  // меняют высоту фрагмента — поэтому меряем на том же классе символов и с той же высотой строки
+  const sampleOf = (w) =>
+    (/[\u0400-\u04FF]/.test(w) ? 'Мgyй' : /[A-Za-z]/.test(w) ? 'Mgyx' : /[0-9]/.test(w) ? '0123' : '.,—«»') + '';
+  const ascentOf = (st, word) => {
+    const sample = sampleOf(word || '');
+    const key = st.font + '|' + st.ls + '|' + st.lh + '|' + sample;
+    let a = ascents.get(key);
     if (a == null) {
-      a = domAscent(font, ls);
-    }
-    if (a == null) {
-      ctx.font = font;
-      const m = ctx.measureText('Mgy');
-      a = m.fontBoundingBoxAscent ?? (parseFloat(font.split(' ').find((p) => /px$/.test(p))) || 16) * 0.9;
-      ascents.set(font + '|' + ls, a);
+      a = domAscent(st.font, st.ls, st.lh, sample);
+      if (a == null) {
+        ctx.font = st.font;
+        const m = ctx.measureText('Mgy');
+        a = m.fontBoundingBoxAscent ?? st.size * 0.9;
+      }
+      ascents.set(key, a);
     }
     return a;
   };
@@ -220,7 +227,8 @@ export function snapPage(reader, page, dpr) {
     if (!str) return;
     const x = rect.left + tx;
     // базовую линию — на целый физический пиксель, как делает движок при отрисовке текста
-    const base = Math.round((rect.top + ty + ascentOf(st.font, st.ls)) * dpr) / dpr;
+    // движок ставит базовую линию текста на целый CSS-пиксель (проверено подбором по эталону), поэтому и мы
+    const base = Math.round(rect.top + ty + ascentOf(st, str));
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
@@ -230,7 +238,7 @@ export function snapPage(reader, page, dpr) {
       // как в CSS: тень общая для букв и обводки и лежит под ними. Рисуем форму далеко за холстом,
       // а тень смещаем обратно — виден только размытый контур, без самой формы.
       const OFF = 20000;
-      const asc = ascentOf(st.font, st.ls);
+      const asc = ascentOf(st, str);
       const pad = st.sw + 2;
       const tw = Math.ceil(rect.width + st.size * 0.4 + pad * 2);
       const th = Math.ceil(rect.height + pad * 2);
@@ -321,7 +329,7 @@ export function snapPage(reader, page, dpr) {
   ctx.clip();
   for (const b of list) {
     let drawn = false;
-    if (!all && hasFx(getComputedStyle(b)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
+    if (!all && (hasFx(getComputedStyle(b)) || /^H[1-6]$/.test(b.tagName)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
       const rr = b.getClientRects();
       if (rr.length === 1 && onPage(rr[0])) {
         const img = blockImage(reader, b, rr[0], dpr);
