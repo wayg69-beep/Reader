@@ -1,6 +1,8 @@
 // Движок чтения: постраничный вывод через CSS-колонки или обычная прокрутка.
 import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffsetIn } from './util.js';
 import { buildStyleCss } from './styles.js';
+import { PageCurl } from './curl.js';
+import { snapPage, canSnap } from './snap.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -140,7 +142,13 @@ export class Reader {
     if (token !== this._token) return;
     // для листания между главами запоминаем «снимок» текущей страницы до замены текста
     let old = null;
-    if (opts.flip && this.s.mode !== 'scroll' && /^flip/.test(this.s.animation) && this.cols <= 2 && this.flow.firstChild) {
+    let oldSnap = null;
+    if (opts.flip && this.flow.firstChild && this._curlReady()) {
+      this._finishFx();
+      oldSnap = this._snap(this.page);
+      if (oldSnap) this._curlCover(oldSnap);
+    }
+    if (!oldSnap && opts.flip && this.s.mode !== 'scroll' && /^flip/.test(this.s.animation) && this.cols <= 2 && this.flow.firstChild) {
       this._finishFx();
       old = { src: this.flow.cloneNode(true), page: this.page };
       old.src.removeAttribute('id');
@@ -164,8 +172,12 @@ export class Reader {
     this.blocks.forEach((b, i) => (b.dataset.b = i));
     this._measure();
     await this._imagesReady();
-    if (token !== this._token) return this._dropCover();
+    if (token !== this._token) {
+      this._curl?.hide?.();
+      return this._dropCover();
+    }
     this._paginate();
+    this._curlGood = canSnap(this.flow, this.s.dropcap);
     this._paintHits();
     this.cb.chapter(ch);
     if (opts.atEnd) this.goPage(this.s.mode === 'scroll' ? Infinity : this.pages - 1, false);
@@ -174,6 +186,16 @@ export class Reader {
     } else if (opts.pos) this.goPos(opts.pos);
     else this.goPage(0, false);
     this._changed(true);
+    if (oldSnap) {
+      const mine = this._curlReady() && this.cols <= 2 ? this._snap(this.page) : null;
+      if (mine && mine.width === oldSnap.width && mine.height === oldSnap.height) {
+        this._playCurl(
+          opts.flip === 'next'
+            ? { A: oldSnap, B: mine, fwd: true, final: null }
+            : { A: mine, B: oldSnap, fwd: false, final: null },
+        );
+      } else this._curl?.hide();
+    }
     if (old) {
       const ok =
         this.cols <= 2 &&
@@ -372,6 +394,14 @@ export class Reader {
   _flip(from, to) {
     if (this.cols > 2) return false;
     const a = Math.min(from, to);
+    if (this._curlReady()) {
+      const A = this._snap(a);
+      const B = this._snap(a + 1);
+      if (A && B) {
+        this._playCurl({ A, B, fwd: to > from, final: to });
+        return true;
+      }
+    }
     const pre = this._pre;
     this._pre = null;
     if (pre && to > from && pre.key === this._preKey()) {
@@ -402,6 +432,115 @@ export class Reader {
     return true;
   }
 
+  // ------------------------------------------------- WebGL-листание (снимки страниц) --
+  _curlReady() {
+    if (this.s.animation !== 'flip' || this.s.dropcap || !this._curlGood || this.cols > 2 || this.s.mode === 'scroll') return false;
+    if (!this._curl) {
+      try {
+        this._curl = new PageCurl(this.viewport);
+      } catch {
+        this._curl = { ok: false };
+      }
+    }
+    return !!this._curl.ok;
+  }
+
+  _snapKey(page, ch) {
+    return [ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1].join('|');
+  }
+
+  _snap(page, ch) {
+    if (!this._snaps) this._snaps = new Map();
+    const key = this._snapKey(page, ch);
+    let cv = this._snaps.get(key);
+    if (cv) return cv;
+    try {
+      cv = snapPage(this, page, Math.min(2.5, window.devicePixelRatio || 1));
+    } catch (e) {
+      console.warn('snap', e);
+      return null;
+    }
+    this._snaps.set(key, cv);
+    while (this._snaps.size > 6) this._snaps.delete(this._snaps.keys().next().value);
+    return cv;
+  }
+
+  _paperColor() {
+    const m = /(\d+)[^\d]+(\d+)[^\d]+(\d+)/.exec(getComputedStyle(this.root).backgroundColor || '');
+    const c = m ? [m[1], m[2], m[3]].map((x) => x / 255) : [0.98, 0.96, 0.9];
+    return c;
+  }
+
+  /** Показать снимок поверх живого текста (пока он меняется под ним). */
+  _curlCover(A) {
+    const c = this._curl;
+    c.setup(A, A, this.cols === 2, this.pw, this.H, this._paperColor());
+    c.render(0);
+    c.show();
+  }
+
+  /**
+   * Анимация загиба. A — ранняя страница, B — поздняя; fwd — листаем от A к B.
+   * final — страница живого текста после анимации (null — уже стоит как надо).
+   */
+  _playCurl({ A, B, fwd, final, covered }) {
+    const c = this._curl;
+    this._finishFx();
+    const two = this.cols === 2;
+    c.setup(A, B, two, this.pw, this.H, this._paperColor());
+    c.render(fwd ? 0 : 1);
+    c.show();
+    // живой текст переключаем сразу — он закрыт непрозрачным холстом
+    if (final != null) {
+      this.flow.style.transition = 'none';
+      this.flow.style.transform = `translate3d(${-final * this.step}px,0,0)`;
+    }
+    this._dropCover();
+    const D = 620;
+    let done = false;
+    let raf = 0;
+    let t0 = 0;
+    const ease = (k) => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+    const finish = () => {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(raf);
+      this._fx = null;
+      c.render(fwd ? 1 : 0);
+      requestAnimationFrame(() => requestAnimationFrame(() => c.hide()));
+    };
+    const tick = (now) => {
+      if (done) return;
+      if (!t0) t0 = now;
+      const k = Math.min(1, (now - t0) / D);
+      const e = ease(k);
+      c.render(fwd ? e : 1 - e);
+      if (k >= 1) finish();
+      else raf = requestAnimationFrame(tick);
+    };
+    this._fx = () => {
+      if (done) return;
+      done = true;
+      cancelAnimationFrame(raf);
+      this._fx = null;
+      c.hide();
+    };
+    raf = requestAnimationFrame(tick);
+  }
+
+  _prefetchSnaps() {
+    clearTimeout(this._preTimer);
+    if (!this._curlGood || this.s.animation !== 'flip' || !this.visible || this.cols > 2 || this.s.mode === 'scroll') return;
+    const key = this._snapKey(this.page);
+    const todo = [this.page, this.page + 1, this.page - 1].filter((p) => p >= 0 && p < this.pages);
+    const run = (i) => {
+      if (i >= todo.length || key !== this._snapKey(this.page) || this._fx) return;
+      this._snap(todo[i]);
+      this._preTimer = setTimeout(() => run(i + 1), 60);
+    };
+    this._preTimer = setTimeout(() => run(0), 160);
+  }
+
   /** Лист для следующей страницы собираем заранее, в простое, — тогда в момент листания нет ни вёрстки, ни «подвисания». */
   _prefetchFlip() {
     clearTimeout(this._preTimer);
@@ -426,6 +565,7 @@ export class Reader {
 
   _dropPre() {
     clearTimeout(this._preTimer);
+    this._snaps?.clear();
     if (this._pre) {
       this._pre.flip.fx.remove();
       this._pre = null;
@@ -589,7 +729,10 @@ export class Reader {
   _changed(immediate) {
     this._updateStatus();
     this.cb.page();
-    if (!this._fx && !this._pre) this._prefetchFlip();
+    if (!this._fx) {
+      if (this._curlGood && this.s.animation === 'flip') this._prefetchSnaps();
+      else if (!this._pre) this._prefetchFlip();
+    }
     if (immediate) this._emitPos.flush();
     else this._emitPos();
   }
