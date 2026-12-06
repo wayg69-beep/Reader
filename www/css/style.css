@@ -504,3 +504,12 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .flipcover { position: absolute; left: 0; top: 0; z-index: 3; overflow: hidden; pointer-events: none; background: var(--bg, #fff); }
 .flipcover .book { will-change: auto !important; pointer-events: none; }
 .book a.ext { overflow-wrap: anywhere; word-break: break-all; hyphens: none; }
+
+/* тени листа — отдельные слои с неизменным рисунком; меняется только прозрачность (на композиторе) */
+.flipfx .sh { position: absolute; top: 0; bottom: 0; width: 100%; left: 0; opacity: 0; pointer-events: none; will-change: opacity; background: none; }
+.flipfx .sh.l { background: linear-gradient(to right, #000, rgba(0,0,0,0)); }
+.flipfx .sh.r { background: linear-gradient(to left, #000, rgba(0,0,0,0)); }
+.flipfx .oldleft .sh.r { background: linear-gradient(to left, #000, rgba(0,0,0,0) 60%); }
+.flipfx .ff { will-change: transform; }
+.flipfx .leaf { will-change: transform; }
+.flipfx.pre { visibility: hidden; pointer-events: none; }
