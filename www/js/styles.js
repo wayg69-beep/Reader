@@ -20,7 +20,8 @@ export function buildStyleCss(styles, s) {
     if (st.spacing) own.push(`letter-spacing:${st.spacing}em`);
     if (st.left > 0) own.push(`margin-left:${st.left}em`);
     if (st.right > 0) own.push(`margin-right:${st.right}em`);
-    if (st.lh > 0) own.push(`line-height:${st.lh}`);
+    // у заголовка высота строки — целое число пикселей: позиция текста не дробная и совпадает со снимком анимации
+    if (st.lh > 0) own.push(def.id === 'title' ? `line-height:round(calc(${st.lh} * 1em), 1px)` : `line-height:${st.lh}`);
     if (st.outline > 0) own.push(`-webkit-text-stroke:${st.outline * 2}px ${st.outlineColor || s.colorBg}`, 'paint-order:stroke fill');
     if (st.shadow > 0) own.push(`text-shadow:${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow}px ${st.shadowColor || 'rgba(0,0,0,.55)'}`);
     if (st.align) text.push(`text-align:${st.align}`);
