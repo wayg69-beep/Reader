@@ -515,3 +515,7 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .flipfx.pre { visibility: hidden; pointer-events: none; }
 .curlcv { position: absolute; left: 0; top: 0; z-index: 3; pointer-events: none; }
 .curlcv[hidden] { display: none; }
+/* глава всегда с новой страницы: над самым первым элементом отступа не нужно */
+.book > :first-child,
+.book > :first-child > :first-child,
+.book > :first-child > :first-child > :first-child { margin-top: 0; }
