@@ -40,17 +40,25 @@ function blocksOnPage(blocks, base, x0, x1) {
 
 export function snapPage(reader, page, dpr) {
   const { flow, pw, H, step } = reader;
+  // снимок всего экрана читалки: поля, текст и строка статуса — как «страница» в AlReader
+  const sr = reader.stage.getBoundingClientRect();
+  const vr = reader.viewport.getBoundingClientRect();
+  const SW = sr.width;
+  const SH = sr.height;
   const cv = document.createElement('canvas');
-  cv.width = Math.max(1, Math.round(pw * dpr));
-  cv.height = Math.max(1, Math.round(H * dpr));
+  cv.width = Math.max(1, Math.round(SW * dpr));
+  cv.height = Math.max(1, Math.round(SH * dpr));
   const ctx = cv.getContext('2d', { alpha: false });
   ctx.scale(dpr, dpr);
   ctx.fillStyle = getComputedStyle(reader.root).backgroundColor || '#fff';
-  ctx.fillRect(0, 0, pw, H);
+  ctx.fillRect(0, 0, SW, SH);
   ctx.textBaseline = 'alphabetic';
 
   const fr = flow.getBoundingClientRect();
   const off = page * step;
+  // перевод координат экрана в координаты холста
+  let tx = vr.left - sr.left - fr.left - off;
+  const ty = -sr.top;
   const x0 = off;
   const x1 = off + pw;
   const list = blocksOnPage(reader.blocks, fr.left, x0, x1);
@@ -101,8 +109,8 @@ export function snapPage(reader, page, dpr) {
 
   const put = (st, str, rect) => {
     if (!str) return;
-    const x = rect.left - fr.left - off;
-    const base = rect.top - fr.top + ascentOf(st.font);
+    const x = rect.left + tx;
+    const base = rect.top + ty + ascentOf(st.font);
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
@@ -129,7 +137,8 @@ export function snapPage(reader, page, dpr) {
     ctx.globalAlpha = 1;
   };
 
-  const onPage = (r) => r.right - fr.left > x0 && r.left - fr.left < x1;
+  let all = false; // true — рисуем всё (строка статуса)
+  const onPage = (r) => all || (r.right - fr.left > x0 && r.left - fr.left < x1);
 
   const drawWord = (node, st, at, word) => {
     range.setStart(node, at);
@@ -171,6 +180,10 @@ export function snapPage(reader, page, dpr) {
     flush(word.length, false);
   };
 
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(vr.left - sr.left, vr.top - sr.top, pw, H);
+  ctx.clip();
   for (const b of list) {
     const walker = document.createTreeWalker(b, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
       acceptNode: (n) =>
@@ -181,9 +194,9 @@ export function snapPage(reader, page, dpr) {
       if (!text || !text.trim()) continue;
       // быстрый отсев: весь текстовый узел вне страницы
       range.selectNodeContents(n);
-      const all = range.getClientRects();
+      const rects = range.getClientRects();
       let hit = false;
-      for (const r of all) if (onPage(r)) hit = true;
+      for (const r of rects) if (onPage(r)) hit = true;
       if (!hit) continue;
       const st = styleOf(n.parentElement);
       WORD.lastIndex = 0;
@@ -197,8 +210,43 @@ export function snapPage(reader, page, dpr) {
       const k = Math.min(r.width / img.naturalWidth, r.height / img.naturalHeight);
       const w = img.naturalWidth * k;
       const h = img.naturalHeight * k;
-      ctx.drawImage(img, r.left - fr.left - off + (r.width - w) / 2, r.top - fr.top + (r.height - h) / 2, w, h);
+      ctx.drawImage(img, r.left + tx + (r.width - w) / 2, r.top + ty + (r.height - h) / 2, w, h);
     }
   }
+  ctx.restore();
+
+  // строка статуса: название, страница, процент, часы
+  all = true;
+  tx = -sr.left;
+  for (const el of reader.statusEls()) {
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+    const box = el.getBoundingClientRect();
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(box.left - sr.left, box.top - sr.top, box.width + 1, box.height);
+    ctx.clip();
+    const st = styleOf(el);
+    for (const n of el.childNodes) {
+      if (n.nodeType !== 3 || !n.nodeValue.trim()) continue;
+      WORD.lastIndex = 0;
+      let m;
+      while ((m = WORD.exec(n.nodeValue))) drawWord(n, st, m.index, m[0]);
+    }
+    ctx.restore();
+  }
+  // полоска прогресса
+  const line = reader.root.querySelector('#st-line');
+  if (line && getComputedStyle(line).display !== 'none') {
+    const lr = line.getBoundingClientRect();
+    const fill = line.firstElementChild;
+    ctx.fillStyle = getComputedStyle(line).backgroundColor;
+    ctx.fillRect(lr.left - sr.left, lr.top - sr.top, lr.width, lr.height);
+    if (fill) {
+      ctx.fillStyle = getComputedStyle(fill).backgroundColor;
+      ctx.fillRect(lr.left - sr.left, lr.top - sr.top, fill.getBoundingClientRect().width, lr.height);
+    }
+  }
+  cv._dpr = dpr;
   return cv;
 }

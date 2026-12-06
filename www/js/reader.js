@@ -306,13 +306,13 @@ export class Reader {
     return this.pages > 1 ? this.page / (this.pages - 1) : 0;
   }
 
-  percent() {
+  percent(page = this.page) {
     if (!this.book) return 0;
     let frac;
     if (this.s.mode === 'scroll') {
       const sh = this.viewport.scrollHeight;
       frac = sh > 0 ? (this.viewport.scrollTop + this.viewport.clientHeight) / sh : 1;
-    } else frac = (this.page + 1) / this.pages;
+    } else frac = (page + 1) / this.pages;
     const len = this.book.chapters[this.ch].len;
     return clamp((this.cum[this.ch] + len * clamp(frac, 0, 1)) / this.total, 0, 1);
   }
@@ -437,12 +437,33 @@ export class Reader {
     if (this.s.animation !== 'flip' || this.s.dropcap || !this._curlGood || this.cols > 2 || this.s.mode === 'scroll') return false;
     if (!this._curl) {
       try {
-        this._curl = new PageCurl(this.viewport);
+        this._curl = new PageCurl(this.stage);
       } catch {
         this._curl = { ok: false };
       }
     }
     return !!this._curl.ok;
+  }
+
+  statusEls() {
+    const st = this.status;
+    return [st.title, st.page, st.pct, this.root.querySelector('#st-clock')].filter(Boolean);
+  }
+
+  /** На время снимка подставляем в строку статуса значения той страницы, которую снимаем. Возвращает «откат». */
+  _statusSave(page) {
+    if (page === this.page || !this.book) return null;
+    const st = this.status;
+    const old = [st.page.textContent, st.pct.textContent, st.line ? st.line.style.width : ''];
+    const p = this.percent(page);
+    st.page.textContent = `${page + 1} / ${this.pages}`;
+    st.pct.textContent = (p * 100).toFixed(1).replace('.', ',') + '%';
+    if (st.line) st.line.style.width = (p * 100).toFixed(2) + '%';
+    return () => {
+      st.page.textContent = old[0];
+      st.pct.textContent = old[1];
+      if (st.line) st.line.style.width = old[2];
+    };
   }
 
   _snapKey(page, ch) {
@@ -454,14 +475,17 @@ export class Reader {
     const key = this._snapKey(page, ch);
     let cv = this._snaps.get(key);
     if (cv) return cv;
+    const saved = this._statusSave(page);
     try {
       cv = snapPage(this, page, Math.min(2.5, window.devicePixelRatio || 1));
     } catch (e) {
       console.warn('snap', e);
       return null;
+    } finally {
+      saved?.();
     }
     this._snaps.set(key, cv);
-    while (this._snaps.size > 6) this._snaps.delete(this._snaps.keys().next().value);
+    while (this._snaps.size > 5) this._snaps.delete(this._snaps.keys().next().value);
     return cv;
   }
 
@@ -474,7 +498,7 @@ export class Reader {
   /** Показать снимок поверх живого текста (пока он меняется под ним). */
   _curlCover(A) {
     const c = this._curl;
-    c.setup(A, A, this.pw, this.H, this.cols === 2);
+    c.setup(A, A, A.width / (A._dpr || 1), A.height / (A._dpr || 1), this.cols === 2, this._spineX());
     c.render(0);
     c.show();
   }
@@ -487,8 +511,10 @@ export class Reader {
     const c = this._curl;
     this._finishFx();
     const two = this.cols === 2;
-    c.setup(A, B, this.pw, this.H, this.cols === 2);
-    c.render(fwd ? 0 : 1);
+    // вперёд сворачивается правая страница, назад — левая (зеркально), как в AlReader
+    const [leaf, under] = fwd ? [A, B] : [B, A];
+    c.setup(leaf, under, leaf.width / (leaf._dpr || 1), leaf.height / (leaf._dpr || 1), this.cols === 2, this._spineX(), !fwd);
+    c.render(0);
     c.show();
     // живой текст переключаем сразу — он закрыт непрозрачным холстом
     if (final != null) {
@@ -506,7 +532,7 @@ export class Reader {
       done = true;
       cancelAnimationFrame(raf);
       this._fx = null;
-      c.render(fwd ? 1 : 0);
+      c.render(1);
       requestAnimationFrame(() => requestAnimationFrame(() => c.hide()));
     };
     const tick = (now) => {
@@ -514,7 +540,7 @@ export class Reader {
       if (!t0) t0 = now;
       const k = Math.min(1, (now - t0) / D);
       const e = ease(k);
-      c.render(fwd ? e : 1 - e);
+      c.render(e);
       if (k >= 1) finish();
       else raf = requestAnimationFrame(tick);
     };
@@ -526,6 +552,12 @@ export class Reader {
       c.hide();
     };
     raf = requestAnimationFrame(tick);
+  }
+
+  _spineX() {
+    const sr = this.stage.getBoundingClientRect();
+    const vr = this.viewport.getBoundingClientRect();
+    return vr.left - sr.left + this.pw / 2;
   }
 
   _prefetchSnaps() {

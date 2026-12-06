@@ -10,16 +10,17 @@ precision mediump float;
 varying vec2 v;
 uniform sampler2D A, B;
 uniform vec2 P, D, S;   // точка сгиба (px, y вверх), направление, размер холста
-uniform float R, On, Two, Hx;   // Two — разворот (сворачивается правая страница), Hx — левая граница листа
+uniform float R, On, Two, Hx, Mir;   // Mir — зеркально по горизонтали (листаем назад)   // Two — разворот (сворачивается правая страница), Hx — левая граница листа
 const float PI = 3.14159265;
-vec3 pageA(vec2 u){ return texture2D(A, vec2(u.x / S.x, 1. - u.y / S.y)).rgb; }
-vec3 pageB(vec2 u){ return texture2D(B, vec2(u.x / S.x, 1. - u.y / S.y)).rgb; }
+vec2 mx(vec2 u){ return Mir > .5 ? vec2(S.x - u.x, u.y) : u; }
+vec3 pageA(vec2 u){ u = mx(u); return texture2D(A, vec2(u.x / S.x, 1. - u.y / S.y)).rgb; }
+vec3 pageB(vec2 u){ u = mx(u); return texture2D(B, vec2(u.x / S.x, 1. - u.y / S.y)).rgb; }
 bool inLeaf(vec2 u){ return u.x >= Hx && u.x <= S.x && u.y >= 0. && u.y <= S.y; }
 // обратная сторона листа: в развороте — левая страница нового разворота, на одной странице — она же зеркально
-vec3 backOf(vec2 u){ return Two > .5 ? pageB(vec2(S.x - u.x, u.y)) : pageA(u); }
+vec3 backOf(vec2 u){ return Two > .5 ? pageB(vec2(2. * Hx - u.x, u.y)) : pageA(u); }
 void main(){
-  vec2 q = vec2(v.x * S.x, (1. - v.y) * S.y);
-  if (On < .5) { gl_FragColor = vec4(texture2D(B, v).rgb, 1.); return; }
+  vec2 q = mx(vec2(v.x * S.x, (1. - v.y) * S.y));
+  if (On < .5) { gl_FragColor = vec4(pageB(q), 1.); return; }
   vec2 N = vec2(-D.y, D.x);
   vec2 rel = q - P;
   float xq = dot(rel, D), yq = dot(rel, N);
@@ -88,7 +89,7 @@ export class PageCurl {
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       this.u = {};
-      for (const n of ['A', 'B', 'P', 'D', 'S', 'R', 'On', 'Two', 'Hx']) this.u[n] = gl.getUniformLocation(pr, n);
+      for (const n of ['A', 'B', 'P', 'D', 'S', 'R', 'On', 'Two', 'Hx', 'Mir']) this.u[n] = gl.getUniformLocation(pr, n);
       this.tex = [0, 1].map((i) => {
         const t = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0 + i);
@@ -110,7 +111,8 @@ export class PageCurl {
   }
 
   /** A — страница, которая сворачивается, B — то, что под ней. canvas-снимки одного размера. */
-  setup(A, B, w, h, two) {
+  /** hx — x корешка в координатах холста (для одной страницы не нужен); mirror — лист загибается слева (назад). */
+  setup(A, B, w, h, two, hx = w / 2, mirror = false) {
     const { gl, cv } = this;
     if (cv.width !== A.width || cv.height !== A.height) {
       cv.width = A.width;
@@ -121,6 +123,7 @@ export class PageCurl {
     this.w = w;
     this.h = h;
     this.two = !!two;
+    this.hx = two ? (mirror ? w - hx : hx) : 0; // корешок в «прямых» координатах
     gl.viewport(0, 0, cv.width, cv.height);
     [A, B].forEach((src, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
@@ -129,7 +132,8 @@ export class PageCurl {
     });
     gl.uniform2f(this.u.S, w, h);
     gl.uniform1f(this.u.Two, two ? 1 : 0);
-    gl.uniform1f(this.u.Hx, two ? w / 2 : 0);
+    gl.uniform1f(this.u.Hx, this.hx);
+    gl.uniform1f(this.u.Mir, mirror ? 1 : 0);
   }
 
   /**
@@ -141,8 +145,8 @@ export class PageCurl {
     const { gl, w: W, h: H, two } = this;
     const f = Math.min(100, 3 + 97 * t);
     const A = Math.min(W, H) / 5;
-    const pageW = two ? W / 2 : W;
-    const left = two ? W / 2 : 0; // левый край сворачиваемой страницы
+    const pageW = two ? W - this.hx : W;
+    const left = two ? this.hx : 0; // левый край сворачиваемой страницы
     let px = W - (f * W) / 100;
     let py = A * Math.sin((f * 1.8 * Math.PI) / 180);
     let dx = px - W;
@@ -152,8 +156,8 @@ export class PageCurl {
     let on = t < 0.9995 && L > 0 && px < W;
     if (on) {
       let half = Math.PI * r;
-      if (two && L > W - half) {
-        half = Math.max(W - L, 0);
+      if (two && L > pageW * 2 - half) {
+        half = Math.max(pageW * 2 - L, 0);
         r = half / Math.PI;
       }
       if (L >= half) {
