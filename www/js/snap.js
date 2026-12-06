@@ -87,9 +87,9 @@ function hasFx(cs) {
   return parseFloat(cs.webkitTextStrokeWidth) > 0 || (cs.textShadow && cs.textShadow !== 'none');
 }
 
-function blockImage(reader, block, rect, dpr) {
+function blockImage(reader, block, rect, dpr, fx, fy) {
   if (/UF /.test(getComputedStyle(block).fontFamily)) return null; // пользовательский шрифт в SVG не доедет
-  const key = [reader._styleVer || 0, dpr, Math.round(rect.width), Math.round(rect.height), block.outerHTML].join('|');
+  const key = [reader._styleVer || 0, dpr, Math.round(rect.width), Math.round(rect.height), Math.round(fx * 1000), Math.round(fy * 1000), block.outerHTML].join('|');
   const ent = blockImgs.get(key);
   if (ent) return ent.img || null;
   const e = { img: null };
@@ -120,7 +120,7 @@ function blockImage(reader, block, rect, dpr) {
       parent = c;
     }
     const bc = block.cloneNode(true);
-    bc.style.cssText += `;position:absolute;left:${pad}px;top:${pad}px;width:${rect.width}px;box-sizing:border-box;margin:0`;
+    bc.style.cssText += `;position:absolute;left:${pad + fx}px;top:${pad + fy}px;width:${rect.width}px;box-sizing:border-box;margin:0`;
     parent.append(bc);
     const xhtml = new XMLSerializer().serializeToString(root);
     const w = W + pad * 2;
@@ -227,8 +227,8 @@ export function snapPage(reader, page, dpr) {
     if (!str) return;
     const x = rect.left + tx;
     // базовую линию — на целый физический пиксель, как делает движок при отрисовке текста
-    // движок ставит базовую линию текста на целый CSS-пиксель (проверено подбором по эталону), поэтому и мы
-    const base = Math.round(rect.top + ty + ascentOf(st, str));
+    // базовая линия — на целый физический пиксель (так текст на устройстве и ложится)
+    const base = Math.round((rect.top + ty + ascentOf(st, str)) * dpr) / dpr;
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
@@ -332,11 +332,17 @@ export function snapPage(reader, page, dpr) {
     if (!all && (hasFx(getComputedStyle(b)) || /^H[1-6]$/.test(b.tagName)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
       const rr = b.getClientRects();
       if (rr.length === 1 && onPage(rr[0])) {
-        const img = blockImage(reader, b, rr[0], dpr);
+        // картинку кладём на целый физический пиксель, а дробную часть положения переносим внутрь неё —
+        // тогда текст в ней ложится на те же пиксели, что и живой
+        const ax = rr[0].left + tx;
+        const ay = rr[0].top + ty;
+        const x0 = Math.floor(ax * dpr) / dpr;
+        const y0 = Math.floor(ay * dpr) / dpr;
+        const img = blockImage(reader, b, rr[0], dpr, ax - x0, ay - y0);
         if (img) {
           const ent = [...blockImgs.values()].find((v) => v.img === img);
           const pad = ent?.pad ?? 24;
-          ctx.drawImage(img, rr[0].left + tx - pad, rr[0].top + ty - pad, Math.ceil(rr[0].width) + pad * 2, Math.ceil(rr[0].height) + pad * 2);
+          ctx.drawImage(img, x0 - pad, y0 - pad, Math.ceil(rr[0].width) + pad * 2, Math.ceil(rr[0].height) + pad * 2);
           drawn = true;
         }
       }
