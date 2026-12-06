@@ -217,7 +217,34 @@ export class Reader {
     await Promise.race([Promise.all(imgs.map((i) => i.decode().catch(() => {}))), sleep(1200)]);
   }
 
+  // Межстрочный интервал даёт «воздух» и сверху строки, и снизу. Сверху он не нужен: сдвигаем текст вверх на
+  // полуинтервал, так что вся добавка уходит вниз. У заголовка полуинтервал свой — его отступ сверху гасим отдельно.
+  _leading() {
+    const hl = (tag) => {
+      const box = document.createElement('div');
+      box.className = 'book';
+      box.style.cssText = 'position:absolute;left:0;top:0;width:300px;height:auto;column-width:auto;visibility:hidden;pointer-events:none;transform:none';
+      const el = document.createElement(tag);
+      el.textContent = 'Мgy';
+      el.style.cssText = 'margin:0;padding:0;border:0';
+      box.append(el);
+      this.viewport.append(box);
+      const h = el.getBoundingClientRect().height;
+      el.style.lineHeight = 'normal';
+      const n = el.getBoundingClientRect().height;
+      box.remove();
+      return Math.max(0, (h - n) / 2);
+    };
+    try {
+      const b = hl('p');
+      const t = hl('h2');
+      this.root.style.setProperty('--hl', b.toFixed(2) + 'px');
+      this.root.style.setProperty('--hlt', t.toFixed(2) + 'px');
+    } catch { /* без сдвига */ }
+  }
+
   _measure() {
+    this._leading();
     this.W = Math.max(50, this.viewport.clientWidth);
     this.H = Math.max(50, this.viewport.clientHeight);
     const gap = this.gap;
