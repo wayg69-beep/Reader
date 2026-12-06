@@ -130,6 +130,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
   width: var(--w, 100%); height: var(--h, 100%);
   column-width: var(--cw, var(--w, 100%)); column-gap: var(--gap, 40px); column-fill: auto;
   will-change: transform;
+  position: relative; top: calc(-1 * var(--hl, 0px));
 }
 #reader[data-mode="scroll"] .book { padding-bottom: 40vh; }
 
@@ -519,3 +520,8 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .book > :first-child,
 .book > :first-child > :first-child,
 .book > :first-child > :first-child > :first-child { margin-top: 0; }
+
+/* заголовок первым на странице: его полуинтервал отличается от текста, выравниваем верх по сдвигу */
+.book > :is(h1,h2,h3,h4,h5,h6):first-child,
+.book > :first-child > :is(h1,h2,h3,h4,h5,h6):first-child,
+.book > :first-child > :first-child > :is(h1,h2,h3,h4,h5,h6):first-child { margin-top: calc(var(--hl, 0px) - var(--hlt, 0px)); }
