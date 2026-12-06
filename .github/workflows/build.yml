@@ -56,6 +56,24 @@ jobs:
         run: |
           npx cap add android
           npx cap sync android
+      - name: App icon
+        run: |
+          RES=android/app/src/main/res
+          cp -r icons-android/mipmap-* "$RES"/
+          mkdir -p "$RES/mipmap-anydpi-v26" "$RES/values"
+          cat > "$RES/values/foreader_colors.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources><color name="foreader_icon_bg">#26345C</color></resources>
+          XML
+          for n in ic_launcher ic_launcher_round; do
+          cat > "$RES/mipmap-anydpi-v26/$n.xml" <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@color/foreader_icon_bg"/>
+              <foreground android:drawable="@mipmap/ic_launcher_fg"/>
+          </adaptive-icon>
+          XML
+          done
       - name: Inject native plugin (brightness, fullscreen, files, back gesture)
         run: |
           PKG_DIR="android/app/src/main/java/com/alreader/webreader"
