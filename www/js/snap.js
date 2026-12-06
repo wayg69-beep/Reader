@@ -116,10 +116,11 @@ export function snapPage(reader, page, dpr) {
     ctx.globalAlpha = st.op;
     ctx.lineJoin = 'round';
     if (st.shadow) {
+      // тень canvas не масштабируется матрицей — переводим в пиксели вручную
       ctx.shadowColor = st.shadow.c;
-      ctx.shadowOffsetX = st.shadow.x;
-      ctx.shadowOffsetY = st.shadow.y;
-      ctx.shadowBlur = st.shadow.b;
+      ctx.shadowOffsetX = st.shadow.x * dpr;
+      ctx.shadowOffsetY = st.shadow.y * dpr;
+      ctx.shadowBlur = st.shadow.b * dpr;
     }
     if (st.sw > 0) {
       ctx.lineWidth = st.sw;

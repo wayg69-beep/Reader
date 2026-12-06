@@ -27,12 +27,20 @@ void main(){
   float r = max(R, 1e-3);
   bool leftHalf = Two > .5 && q.x < Hx;
   vec3 col = leftHalf ? pageA(q) : pageB(q);
-  // мягкая тень: от валика на страницу под ним и от упавшего листа на левую страницу
-  if (!leftHalf && xq < -r) col *= 1. - .30 * exp((xq + r) / (r * .8 + 10.));
+  // мягкая тень: от валика на страницу под ним и от упавшего листа на левую страницу.
+  // Падает только там, где лист реально есть: ниже/выше угла страницы тени нет.
+  const float FE = 24.;
+  if (!leftHalf && xq < -r) {
+    vec2 F = P + N * yq;                                  // точка линии сгиба в этой строке
+    float m = smoothstep(-12., FE, F.y) * smoothstep(-12., FE, S.y - F.y) * smoothstep(-12., FE, S.x - F.x);
+    col *= 1. - .30 * m * exp((xq + r) / (r * .8 + 10.));
+  }
   if (leftHalf && xq >= 0. && D.x < -.2) {
-    float xend = -(S.x - P.x - N.x * yq) / D.x - PI * r;
-    float d = xq - xend;
-    if (d > 0.) col *= 1. - .28 * exp(-d / 45.);
+    float xu = (S.x - P.x - N.x * yq) / D.x;              // где свободный край листа
+    float ye = P.y + D.y * xu + N.y * yq;
+    float m = smoothstep(-12., FE, ye) * smoothstep(-12., FE, S.y - ye);
+    float d = xq - (-xu - PI * r);
+    if (d > 0.) col *= 1. - .28 * m * exp(-d / 45.);
   }
   if (xq >= 0.) {
     if (!leftHalf) col = pageA(q);                    // ещё не поднятая часть листа
