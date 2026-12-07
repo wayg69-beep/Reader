@@ -1100,7 +1100,8 @@ function syncHlUi() {
   a.value = hlStyle.alpha;
   a.style.setProperty('--p', ((hlStyle.alpha - 5) / 95) * 100 + '%');
   $('#hl-alpha-val').textContent = hlStyle.alpha + '%';
-  $('#hl-undo').disabled = !reader.hl.drafts.length;
+  $('#hl-undo').disabled = !reader.hl.canUndo();
+  $('#hl-erase').setAttribute('aria-pressed', String(reader.hl.tool === 'erase'));
 }
 
 function openHl() {
@@ -1138,9 +1139,10 @@ function finishHl(save) {
   if (!hl.on) return;
   hl.on = false;
   let added = 0;
+  let changed = false;
   if (save) {
-    added = reader.hl.commit();
-    if (added) library.save(state.rec).catch(() => {});
+    ({ added, changed } = reader.hl.commit());
+    if (changed) library.save(state.rec).catch(() => {});
   } else reader.hl.cancel();
   prefs.set('hl', hlStyle);
   readerEl.classList.remove('hlmode');
@@ -1153,13 +1155,17 @@ function finishHl(save) {
     else if (i >= 0) layers.splice(i, 1);
   }
   setMenu(false);
-  if (save) toast(added ? (added > 1 ? 'Выделения сохранены' : 'Выделение сохранено') : 'Ничего не выделено');
+  if (save) toast(added ? (added > 1 ? 'Выделения сохранены' : 'Выделение сохранено') : changed ? 'Изменения сохранены' : 'Ничего не изменено');
 }
 
 $('#b-hl').addEventListener('click', openHl);
 $('#hl-done').addEventListener('click', () => finishHl(true));
 $('#hl-cancel').addEventListener('click', () => finishHl(false));
 $('#hl-undo').addEventListener('click', () => reader.hl.undo());
+$('#hl-erase').addEventListener('click', () => {
+  reader.hl.setTool(reader.hl.tool === 'erase' ? 'draw' : 'erase');
+  syncHlUi();
+});
 $('#hl-prev').addEventListener('click', () => reader.prev());
 $('#hl-next').addEventListener('click', () => reader.next());
 $('#hl-fold').addEventListener('click', () => $('#hlbar').classList.toggle('folded'));

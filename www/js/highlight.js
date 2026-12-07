@@ -79,7 +79,7 @@ function roundedPoly(path, P, R) {
  * Добавляет в path один мазок на одну строку. first/last — начало и конец всего выделения: там мазок
  * выходит за буквы сильнее и края «рваней»; на переносах строк края спокойнее.
  */
-function addBand(path, x0, x1, y0, y1, seed, first, last) {
+function addBand(path, x0, x1, y0, y1, seed, first, last, cutL = false, cutR = false) {
   const rnd = rng(seed);
   const h = Math.max(4, y1 - y0);
   const w = Math.max(2, x1 - x0);
@@ -89,8 +89,9 @@ function addBand(path, x0, x1, y0, y1, seed, first, last) {
   const tr = y0 - h * 0.05 + jy();
   const bl = y1 + h * 0.01 + jy();
   const br = y1 + h * 0.01 + jy();
-  const xl = x0 - (first ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
-  const xr = x1 + (last ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
+  // cutL/cutR — край получился от ластика: рваный, но не заходит на стёртое слово
+  const xl = cutL ? x0 : x0 - (first ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
+  const xr = cutR ? x1 : x1 + (last ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
   const li = (rnd() * L_ENDS.length) | 0;
   const ri = (rnd() * R_ENDS.length) | 0;
   const lf = rnd() < 0.5;
@@ -103,8 +104,16 @@ function addBand(path, x0, x1, y0, y1, seed, first, last) {
     if (flip) p.reverse();
     return p;
   };
-  const LP = prof(L_ENDS[li], lf).map(([t, d]) => [Math.min(xl - d * h * la, x0 + maxIn), tl + t * (bl - tl)]);
-  const RP = prof(R_ENDS[ri], rf).map(([t, d]) => [Math.max(xr + d * h * ra, x1 - maxIn), tr + t * (br - tr)]);
+  const LP = prof(L_ENDS[li], lf).map(([t, d]) => {
+    let x = Math.min(xl - d * h * la, x0 + maxIn);
+    if (cutL) x = Math.max(x, x0);
+    return [x, tl + t * (bl - tl)];
+  });
+  const RP = prof(R_ENDS[ri], rf).map(([t, d]) => {
+    let x = Math.max(xr + d * h * ra, x1 - maxIn);
+    if (cutR) x = Math.min(x, x1);
+    return [x, tr + t * (br - tr)];
+  });
 
   const nw = Math.min(4, Math.floor(w / (h * 3))); // лёгкая волна верхнего и нижнего края
   const cr = h * 0.1;
@@ -168,6 +177,9 @@ export class Highlighter {
     this.active = false;
     this.style = { color: '#ffe14d', alpha: 55, mode: 'under' };
     this.drag = null;
+    this.tool = 'draw'; // 'draw' — маркер, 'erase' — ластик
+    this.stack = []; // снимки для «отменить»
+    this.start = null; // состояние на входе в режим — к нему возвращает «крестик»
     this._raf = 0;
     const mk = () => {
       const c = document.createElement('canvas');
@@ -290,7 +302,7 @@ export class Highlighter {
         const y0 = l.y0 + dy;
         const y1 = l.y1 + dy;
         if (x1 < -40 || x0 > W + 40 || y1 < -40 || y0 > H + 40) return;
-        addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1);
+        addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1, i === 0 && !!it.cutL, i === lines.length - 1 && !!it.cutR);
         grp.n++;
       });
     }
@@ -370,6 +382,10 @@ export class Highlighter {
   startSelecting(style, onDrafts) {
     this.style = { ...style };
     this.drafts = [];
+    this.tool = 'draw';
+    this.stack = [];
+    this.start = this.snap();
+    this._startIds = new Set(this.items.map((i) => i.id));
     this.group = 'g' + uid();
     this.onDrafts = onDrafts;
     this.active = true;
@@ -391,34 +407,84 @@ export class Highlighter {
     this.touch();
   }
 
+  setTool(tool) {
+    this._cancelDrag();
+    this.tool = tool;
+  }
+
+  // «отменить»: перед каждым мазком и каждым стиранием запоминаем всё состояние выделений книги
+  snap() {
+    return { items: structuredClone(this.items), drafts: structuredClone(this.drafts) };
+  }
+
+  _restore(sn) {
+    this.items.splice(0, this.items.length, ...structuredClone(sn.items));
+    this.drafts = structuredClone(sn.drafts);
+    this.geo.clear();
+    this.touch();
+  }
+
+  _push(sn) {
+    this.stack.push(sn);
+    if (this.stack.length > 30) this.stack.shift();
+  }
+
+  canUndo() {
+    return this.stack.length > 0;
+  }
+
   undo() {
     this._cancelDrag();
-    if (!this.drafts.length) return;
-    const d = this.drafts.pop();
-    this.geo.delete(d.id);
-    this.touch();
+    const sn = this.stack.pop();
+    if (!sn) return;
+    this._restore(sn);
     this.onDrafts?.();
   }
 
   cancel() {
+    this._cancelDrag();
+    if (this.start) this._restore(this.start); // возвращаем и то, что стёрли ластиком
     this.stopSelecting();
-    for (const d of this.drafts) this.geo.delete(d.id);
     this.drafts = [];
+    this.stack = [];
     this.touch();
   }
 
-  /** Подтвердить: выделения попадают в книгу. Возвращает их число. */
+  /** Подтвердить: новые выделения попадают в книгу, стёртое остаётся стёртым. */
   commit() {
     this._cancelDrag();
+    const changed = this.stack.length > 0;
     const ok = this.drafts.filter((d) => this._valid(d));
-    for (const d of ok) {
-      this._meta(d);
-      this.items.push(d);
-    }
+    for (const d of ok) this.items.push(d);
+    // у новых мазков и у кусков, оставшихся после стирания, пересчитываем выдержку для списка
+    const ch = this.reader.ch;
+    for (const it of this.items) if (it.ch === ch && (!this._startIds.has(it.id) || ok.includes(it))) this._meta(it);
     this.drafts = [];
+    this.stack = [];
     this.stopSelecting();
     this.touch();
-    return ok.length;
+    return { added: ok.length, changed };
+  }
+
+  /** Вычитает диапазон [a, b) из выделений текущей главы; уцелевшие куски получают устойчивые id и вид концов. */
+  _subtract(list, a, b) {
+    const ch = this.reader.ch;
+    const out = [];
+    let changed = false;
+    for (const it of list) {
+      if (it.ch !== ch || !this._valid(it) || cmp(it.e, a) <= 0 || cmp(it.s, b) >= 0) {
+        out.push(it);
+        continue;
+      }
+      changed = true;
+      if (cmp(it.s, a) < 0) {
+        out.push({ ...it, id: `${it.id}~l${a.b}.${a.o}`, e: { ...a }, cutR: true, seed: (it.seed ^ Math.imul(a.o + 1, 0x85ebca6b)) >>> 0 });
+      }
+      if (cmp(it.e, b) > 0) {
+        out.push({ ...it, id: `${it.id}~r${b.b}.${b.o}`, s: { ...b }, cutL: true, seed: (it.seed ^ Math.imul(b.o + 7, 0xc2b2ae35)) >>> 0 });
+      }
+    }
+    return { list: out, changed };
   }
 
   _valid(d) {
@@ -469,6 +535,14 @@ export class Highlighter {
     } catch {
       /* не страшно */
     }
+    if (this.tool === 'erase') {
+      const base = this.snap();
+      this._push(base);
+      this.drag = { id: e.pointerId, a: c, f: c, x: e.clientX, y: e.clientY, d: null, erase: true, base, changed: false, raf: 0, turn: 0, dir: 0, scrolling: false };
+      this._apply();
+      return;
+    }
+    this._push(this.snap());
     const d = {
       id: uid(),
       g: this.group,
@@ -511,7 +585,10 @@ export class Highlighter {
     } catch {
       /* ignore */
     }
-    if (!this._valid(draft)) {
+    if (d.erase) {
+      if (!d.changed) this.stack.pop(); // ничего не стёрто — отменять нечего
+    } else if (!this._valid(draft)) {
+      this.stack.pop();
       const i = this.drafts.indexOf(draft);
       if (i >= 0) this.drafts.splice(i, 1);
       this.geo.delete(draft.id);
@@ -543,6 +620,20 @@ export class Highlighter {
     const d = this.drag;
     const A = this._word(d.a);
     const F = this._word(d.f);
+    if (d.erase) {
+      // ластик: от состояния до начала жеста отнимаем всё, что накрыто пальцем (видно сразу; можно «вернуть», отведя палец)
+      const [s, e] = cmp(A.s, F.s) <= 0 ? [A.s, F.e] : [F.s, A.e];
+      const sub = cmp(s, e) < 0;
+      const r1 = sub ? this._subtract(d.base.items, s, e) : { list: d.base.items, changed: false };
+      const r2 = sub ? this._subtract(d.base.drafts, s, e) : { list: d.base.drafts, changed: false };
+      this.items.splice(0, this.items.length, ...r1.list);
+      this.drafts = r2.list;
+      d.changed = r1.changed || r2.changed;
+      this.geo.clear();
+      this.touch();
+      this.onDrafts?.();
+      return;
+    }
     // начало — слева в тексте независимо от того, в какую сторону вели палец
     if (cmp(A.s, F.s) <= 0) {
       d.d.s = A.s;
