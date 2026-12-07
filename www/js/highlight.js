@@ -5,6 +5,9 @@
 // (см. .hl-layer), а для анимации листания — прямо в снимок страницы (snap.js).
 import { caretRangeAt, clamp, textOffsetIn } from './util.js';
 
+/** Холст выделения шире области текста на столько px с каждой стороны: неровные концы мазка выходят в поля и не срезаются. */
+export const HL_PAD = 20;
+
 /** true — выделение «прилипает» к границам слов (удобно пальцем); false — точность до буквы. */
 const SNAP_WORDS = true;
 
@@ -258,27 +261,28 @@ export class Highlighter {
     const sr = r.stage.getBoundingClientRect();
     const vr = r.viewport.getBoundingClientRect();
     const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const P = HL_PAD;
     for (const c of [this.under, this.over]) {
-      const w = Math.max(1, Math.round(vr.width * dpr));
-      const h = Math.max(1, Math.round(vr.height * dpr));
+      const w = Math.max(1, Math.round((vr.width + 2 * P) * dpr));
+      const h = Math.max(1, Math.round((vr.height + 2 * P) * dpr));
       if (c.width !== w || c.height !== h) {
         c.width = w;
         c.height = h;
       }
-      c.style.cssText = `left:${vr.left - sr.left}px;top:${vr.top - sr.top}px;width:${vr.width}px;height:${vr.height}px`;
+      c.style.cssText = `left:${vr.left - sr.left - P}px;top:${vr.top - sr.top - P}px;width:${vr.width + 2 * P}px;height:${vr.height + 2 * P}px`;
     }
     const fr = r.flow.getBoundingClientRect();
     const pages = r.s?.mode !== 'scroll';
     // постранично: положение страницы известно точно (не зависит от анимации сдвига); прокрутка — по живым координатам
-    const dx = pages ? -r.page * r.step : fr.left - vr.left;
-    const dy = fr.top - vr.top;
+    const dx = (pages ? -r.page * r.step : fr.left - vr.left) + P;
+    const dy = fr.top - vr.top + P;
     for (const [c, mode] of [[this.under, 'under'], [this.over, 'over']]) {
       const ctx = c.getContext('2d');
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, c.width, c.height);
       if (!list.length) continue;
       ctx.scale(dpr, dpr);
-      this.drawInto(ctx, mode, dx, dy, vr.width, vr.height, list);
+      this.drawInto(ctx, mode, dx, dy, vr.width + 2 * P, vr.height + 2 * P, list);
     }
   }
 

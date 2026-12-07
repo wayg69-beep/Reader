@@ -1,5 +1,7 @@
 // Снимок страницы в canvas: рисуем слова по их реальным координатам из живой вёрстки (Range.getClientRects),
 // поэтому текст совпадает с экранным, а стоимость не зависит от размера главы.
+import { HL_PAD } from './highlight.js';
+
 const BLOCKS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'PRE', 'FIGURE']);
 const WORD = /[^\s]+/g;
 
@@ -388,15 +390,25 @@ export function snapPage(reader, page, dpr) {
     flush(word.length, false);
   };
 
+  // выделения маркером: «под текстом» — до букв, «над текстом» — после; координаты — те же, что у текста.
+  // Область чуть шире текстовой, чтобы неровные концы мазков выходили в поля
+  const hl = reader.hl && reader.hl.hasAny() ? reader.hl : null;
+  const hlDx = -off + (vr.left - sr.left);
+  const hlDy = fr.top - sr.top;
+  const drawHl = (mode) => {
+    if (!hl) return;
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vr.left - sr.left - HL_PAD, vr.top - sr.top - HL_PAD, pw + 2 * HL_PAD, H + 2 * HL_PAD);
+    ctx.clip();
+    hl.drawInto(ctx, mode, hlDx, hlDy, SW, SH);
+    ctx.restore();
+  };
+  drawHl('under');
   ctx.save();
   ctx.beginPath();
   ctx.rect(vr.left - sr.left, vr.top - sr.top, pw, H);
   ctx.clip();
-  // выделения маркером: «под текстом» — до букв, «над текстом» — после; координаты — те же, что у текста
-  const hl = reader.hl && reader.hl.hasAny() ? reader.hl : null;
-  const hlDx = -off + (vr.left - sr.left);
-  const hlDy = fr.top - sr.top;
-  hl?.drawInto(ctx, 'under', hlDx, hlDy, SW, SH);
   for (const b of list) {
     let drawn = false;
     if (!all && hasFx(getComputedStyle(b)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
@@ -447,8 +459,8 @@ export function snapPage(reader, page, dpr) {
       ctx.drawImage(img, r.left + tx + (r.width - w) / 2, r.top + ty + (r.height - h) / 2, w, h);
     }
   }
-  hl?.drawInto(ctx, 'over', hlDx, hlDy, SW, SH);
   ctx.restore();
+  drawHl('over');
 
   // строка статуса: название, страница, процент, часы
   all = true;
