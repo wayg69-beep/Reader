@@ -113,7 +113,7 @@
     </div>
     <div class="hlbar" id="hlbar" hidden>
       <div class="hl-fold-target" id="hl-color"></div>
-      <div class="hl-fold-target seg" role="group" aria-label="Положение выделения">
+      <div class="hl-fold-target seg hl-narrow" role="group" aria-label="Положение выделения">
         <button type="button" id="hl-under" aria-pressed="true">Под текстом</button>
         <button type="button" id="hl-over" aria-pressed="false">Над текстом</button>
       </div>
@@ -122,6 +122,10 @@
         <input id="hl-alpha" type="range" min="5" max="100" step="1" value="55" aria-label="Непрозрачность выделения">
         <output id="hl-alpha-val">55%</output>
       </div>
+      <label class="hl-fold-target hl-over-sw">
+        <span>Поверх текста</span>
+        <span class="switch"><input type="checkbox" role="switch" id="hl-over-sw" aria-label="Выделение поверх текста"><i></i></span>
+      </label>
       <div class="hl-actions">
         <button class="icon-btn" id="hl-fold" aria-label="Свернуть панель, чтобы видеть весь текст"><svg class="ic"><use href="#i-down"/></svg></button>
         <button class="icon-btn" id="hl-undo" aria-label="Отменить последнее выделение" disabled><svg class="ic"><use href="#i-undo"/></svg></button>
