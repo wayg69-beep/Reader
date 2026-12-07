@@ -1096,6 +1096,7 @@ const hl = { on: false, layer: false };
 function syncHlUi() {
   $('#hl-under').setAttribute('aria-pressed', String(hlStyle.mode !== 'over'));
   $('#hl-over').setAttribute('aria-pressed', String(hlStyle.mode === 'over'));
+  $('#hl-over-sw').checked = hlStyle.mode === 'over';
   const a = $('#hl-alpha');
   a.value = hlStyle.alpha;
   a.style.setProperty('--p', ((hlStyle.alpha - 5) / 95) * 100 + '%');
@@ -1114,6 +1115,7 @@ function openHl() {
   readerEl.classList.add('hlmode');
   $('#hlbar').hidden = false;
   $('#hlbar').classList.remove('folded');
+  readerEl.classList.remove('hl-hidden');
   setMenu(true);
   $('#hl-color').replaceChildren(
     colorField({
@@ -1145,7 +1147,7 @@ function finishHl(save) {
     if (changed) library.save(state.rec).catch(() => {});
   } else reader.hl.cancel();
   prefs.set('hl', hlStyle);
-  readerEl.classList.remove('hlmode');
+  readerEl.classList.remove('hlmode', 'hl-hidden');
   $('#hlbar').hidden = true;
   $('#hl-color').replaceChildren();
   if (hl.layer) {
@@ -1168,7 +1170,12 @@ $('#hl-erase').addEventListener('click', () => {
 });
 $('#hl-prev').addEventListener('click', () => reader.prev());
 $('#hl-next').addEventListener('click', () => reader.next());
-$('#hl-fold').addEventListener('click', () => $('#hlbar').classList.toggle('folded'));
+$('#hl-fold').addEventListener('click', () => readerEl.classList.toggle('hl-hidden', $('#hlbar').classList.toggle('folded')));
+$('#hl-over-sw').addEventListener('change', (e) => {
+  hlStyle.mode = e.target.checked ? 'over' : 'under';
+  reader.hl.setStyle({ mode: hlStyle.mode });
+  syncHlUi();
+});
 for (const [id, mode] of [['hl-under', 'under'], ['hl-over', 'over']]) {
   $('#' + id).addEventListener('click', () => {
     hlStyle.mode = mode;
