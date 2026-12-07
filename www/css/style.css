@@ -525,3 +525,31 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .book > :is(h1,h2,h3,h4,h5,h6):first-child,
 .book > :first-child > :is(h1,h2,h3,h4,h5,h6):first-child,
 .book > :first-child > :first-child > :is(h1,h2,h3,h4,h5,h6):first-child { margin-top: calc(var(--hl, 0px) - var(--hlt, 0px)); }
+
+/* ============================ Выделение маркером ============================ */
+.hl-layer { position: absolute; pointer-events: none; }
+/* пока идёт выделение, палец рисует мазок: системное выделение, прокрутка и жесты страницы не нужны */
+#reader.hl-sel #viewport, #reader.hl-sel .book { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+#reader.hl-sel #stage, #reader.hl-sel #stage * { touch-action: none; }
+#reader.hlmode #topbar { transform: translateY(-110%); opacity: 0; pointer-events: none; }
+#reader.hlmode .seek, #reader.hlmode .controls, #reader.hlmode .findbar { display: none; }
+
+.hlbar {
+  display: grid; gap: 8px; max-height: 64vh; overflow-y: auto; overscroll-behavior: contain;
+  --ui-bg: rgba(255, 255, 255, .08); --ui-card: #23252b; --ui-fg: #f1f2f5; --ui-muted: #a3a9b4; --ui-line: rgba(255, 255, 255, .18);
+  --accent: #8ab4f8; --accent-fg: #0b1020; --track: rgba(255, 255, 255, .25);
+}
+.hlbar .seg button { min-height: 38px; font-size: 14px; }
+.hl-row { display: flex; align-items: center; gap: 10px; padding: 0 4px; }
+.hl-row .hl-lab { font-size: 13px; opacity: .85; white-space: nowrap; }
+.hl-row input[type="range"] { flex: 1; min-width: 0; }
+.hl-row output { min-width: 3em; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; opacity: .85; }
+.hl-actions { display: flex; align-items: center; gap: 2px; }
+.hl-actions .grow { flex: 1; }
+.hl-actions .icon-btn:disabled { opacity: .3; pointer-events: none; }
+.hl-actions .hl-no { color: #ff8a80; }
+.hl-actions .hl-yes { background: #2f9e44; color: #fff; margin-left: 6px; }
+.hl-actions .hl-yes:hover, .hl-actions .hl-yes:active { background: #37b24d; }
+.hlbar.folded .hl-fold-target { display: none; }
+.hlbar.folded #hl-fold .ic { transform: rotate(180deg); }
+.hl-chip { width: 22px; height: 22px; border-radius: 6px; flex: none; box-shadow: 0 0 0 1px var(--ui-line); }
