@@ -4,6 +4,7 @@ import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
 import { snapPage, canSnap } from './snap.js';
 import { Highlighter } from './highlight.js';
+import { PageCounter } from './pagecount.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -23,6 +24,7 @@ export class Reader {
       history: o.onHistory || (() => {}),
       chapter: o.onChapter || (() => {}),
       page: o.onPage || (() => {}),
+      counted: o.onCounted || (() => {}),
     };
     this.s = null;
     this.book = null;
@@ -51,6 +53,7 @@ export class Reader {
     this._relayoutLater = debounce(() => this.relayout(), 150);
     this.selecting = false; // идёт выделение маркером: тапы и жесты отключены
     this.hl = new Highlighter(this);
+    this.pc = new PageCounter(this); // нумерация страниц всей книги
     this._bind();
   }
 
@@ -121,10 +124,12 @@ export class Reader {
     this.cum = [0];
     for (const c of book.chapters) this.cum.push(this.cum[this.cum.length - 1] + c.len);
     this.total = Math.max(1, this.cum[this.cum.length - 1]);
+    this.pc.reset();
     this.flow.lang = book.lang || 'ru';
     this._applyStyle();
     this.visible = true;
     await this.showChapter(clamp(pos?.ch ?? 0, 0, book.chapters.length - 1), { pos });
+    this.pc.later();
   }
 
   close() {
@@ -137,6 +142,7 @@ export class Reader {
     this._dropCover();
     this._dropPre();
     this.hl?.detach();
+    this.pc?.stop();
     this.flow.innerHTML = '';
     this.blocks = [];
   }
@@ -182,6 +188,7 @@ export class Reader {
       return this._dropCover();
     }
     this._paginate();
+    this.pc.live();
     this._curlGood = canSnap(this.flow, this.s.dropcap);
     this._paintHits();
     this.cb.chapter(ch);
@@ -258,6 +265,9 @@ export class Reader {
     pos = pos || this._lastPos || this.getPos();
     this._measure();
     this._paginate();
+    this.pc.reset(); // вёрстка изменилась — страницы всей книги считаем заново
+    this.pc.live();
+    this.pc.later();
     if (pos) this.goPos(pos);
     this._changed();
   }

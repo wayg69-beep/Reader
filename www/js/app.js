@@ -25,6 +25,7 @@ const reader = new Reader({
   onToast: (msg) => toast(msg),
   onHistory: (n) => ($('#b-back').hidden = n === 0),
   onPage: () => updateBookmarkUi(),
+  onCounted: () => onPagesCounted(),
   onOpenUrl: (u) => openExternal(u),
 });
 // ============================================================ утилиты UI =====
@@ -654,11 +655,22 @@ function closeReader() {
   renderLibrary();
 }
 
+// «25/367 · 6,8%»: номер страницы по всей книге (колонка = страница) и процент
+const seekText = (frac, page) => (page && reader.pc.total ? `${page}/${reader.pc.total} · ` : '') + pct(frac);
+
 function setSeek(frac) {
   const seek = $('#seek');
   seek.value = Math.round(frac * 1000);
   seek.style.setProperty('--p', frac * 100 + '%');
-  $('#seek-label').textContent = pct(frac);
+  $('#seek-label').textContent = seekText(frac, reader.pc.current());
+}
+
+// страницы пересчитаны (или уточнены): обновляем подпись у полосы прогресса и номера в содержании
+let tocPagesRefresh = null;
+function onPagesCounted() {
+  if (!state.rec || readerEl.hidden) return;
+  if (state.menu && !$('#seek').matches(':active')) setSeek(reader.percent());
+  tocPagesRefresh?.();
 }
 
 function savePosition(pos, percent) {
@@ -945,12 +957,18 @@ function openLeft(tab = 'toc') {
       if (t.ch <= reader.ch) cur = i;
     });
     if (!toc.length) list.append(el('div', { class: 'empty-note', text: 'В этой книге нет оглавления' }));
+    const pageEls = [];
     toc.forEach((t, i) => {
+      const pg = el('span', { class: 'toc-pg', text: String(reader.pc.startPage(t.ch, t.id)) });
+      pageEls.push([pg, t]);
       list.append(
         el('button', { class: 'list-item toc-item' + (i === cur ? ' current' : ''), style: `--lvl:${Math.min(t.level || 0, 4)}`, onclick: () => go({ ch: t.ch, id: t.id }) },
-          el('div', { class: 'main' }, el('div', { class: 'l1', text: t.title || `Часть ${i + 1}` }))),
+          el('div', { class: 'main' }, el('div', { class: 'l1', text: t.title || `Часть ${i + 1}` })),
+          pg),
       );
     });
+    // номера страниц уточняются по мере пересчёта и при любом изменении вёрстки
+    tocPagesRefresh = () => pageEls.forEach(([pg, t]) => (pg.textContent = String(reader.pc.startPage(t.ch, t.id))));
     list.querySelector('.current')?.scrollIntoView({ block: 'center' });
   };
   const renderBm = () => {
@@ -1260,7 +1278,7 @@ $('#b-profile').addEventListener('click', nextProfile);
 
 const seek = $('#seek');
 seek.addEventListener('input', () => {
-  $('#seek-label').textContent = pct(seek.value / 1000);
+  $('#seek-label').textContent = seekText(seek.value / 1000, reader.pc.atFraction(seek.value / 1000));
   seek.style.setProperty('--p', seek.value / 10 + '%');
 });
 seek.addEventListener('change', () => reader.goPercent(seek.value / 1000));
