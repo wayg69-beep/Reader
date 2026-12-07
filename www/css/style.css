@@ -214,7 +214,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .bar-title b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 15px; }
 .bar-title small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .65; font-size: 12px; }
 .seek { display: flex; align-items: center; gap: 12px; padding: 0 6px; }
-.seek span { min-width: 3.4em; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; opacity: .85; }
+.seek span { min-width: 3.4em; white-space: nowrap; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; opacity: .85; }
 .seek input { flex: 1; accent-color: #8ab4f8; height: 28px; }
 .controls { display: flex; justify-content: space-around; align-items: center; margin-top: 2px; }
 
@@ -587,3 +587,6 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 }
 /* узкий ландшафт: подпись «Непрозрачность» не нужна — остаётся полоса и проценты */
 @media (min-width: 620px) and (max-width: 860px) { .hlbar .hl-row .hl-lab { display: none; } }
+
+/* номер страницы начала главы в содержании */
+.toc-pg { flex: none; margin-left: 12px; align-self: center; color: var(--ui-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
