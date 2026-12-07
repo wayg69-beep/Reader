@@ -553,3 +553,4 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .hlbar.folded .hl-fold-target { display: none; }
 .hlbar.folded #hl-fold .ic { transform: rotate(180deg); }
 .hl-chip { width: 22px; height: 22px; border-radius: 6px; flex: none; box-shadow: 0 0 0 1px var(--ui-line); }
+.hl-actions .icon-btn[aria-pressed="true"] { background: rgba(138, 180, 248, .3); color: var(--accent); }
