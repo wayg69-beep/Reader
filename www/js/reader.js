@@ -3,6 +3,7 @@ import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffset
 import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
 import { snapPage, canSnap } from './snap.js';
+import { Highlighter } from './highlight.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -48,6 +49,8 @@ export class Reader {
       if (pos) this.cb.position(pos, this.percent());
     }, 350);
     this._relayoutLater = debounce(() => this.relayout(), 150);
+    this.selecting = false; // идёт выделение маркером: тапы и жесты отключены
+    this.hl = new Highlighter(this);
     this._bind();
   }
 
@@ -109,8 +112,9 @@ export class Reader {
   }
 
   // ------------------------------------------------------------------- загрузка --
-  async open(book, pos) {
+  async open(book, pos, highlights) {
     this.close();
+    this.hl.setItems(highlights); // тот же массив, что и в записи книги: изменения сохраняются вместе с ней
     this.book = book;
     this.history = [];
     this.cb.history(0);
@@ -132,6 +136,7 @@ export class Reader {
     this._finishFx();
     this._dropCover();
     this._dropPre();
+    this.hl?.detach();
     this.flow.innerHTML = '';
     this.blocks = [];
   }
@@ -235,6 +240,7 @@ export class Reader {
   }
 
   _paginate() {
+    this.hl?.invalidate(); // вёрстка изменилась — строки выделений считаем заново
     if (this.s.mode === 'scroll') {
       this.pages = 1;
       this.page = 0;
@@ -481,7 +487,7 @@ export class Reader {
     const sr = this.stage.getBoundingClientRect();
     const vr = this.viewport.getBoundingClientRect();
     return [
-      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1,
+      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1, this.hl?.ver || 0,
       Math.round((vr.left - sr.left) * 100), Math.round((vr.top - sr.top) * 100), Math.round(sr.width * 100), Math.round(sr.height * 100),
     ].join('|');
   }
@@ -775,6 +781,7 @@ export class Reader {
   }
 
   _changed(immediate) {
+    this.hl?.schedule();
     this._updateStatus();
     this.cb.page();
     if (!this._fx) {
@@ -1054,6 +1061,7 @@ export class Reader {
 
     // Тап: ссылки обрабатываем здесь, остальное — в приложение (зоны 3×3)
     this.stage.addEventListener('click', (e) => {
+      if (this.selecting) return; // при выделении тап не листает и не открывает меню
       if (Date.now() - (this.gestureAt || 0) < 450) return;
       const a = e.target.closest?.('a');
       if (a) {

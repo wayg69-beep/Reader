@@ -392,6 +392,11 @@ export function snapPage(reader, page, dpr) {
   ctx.beginPath();
   ctx.rect(vr.left - sr.left, vr.top - sr.top, pw, H);
   ctx.clip();
+  // выделения маркером: «под текстом» — до букв, «над текстом» — после; координаты — те же, что у текста
+  const hl = reader.hl && reader.hl.hasAny() ? reader.hl : null;
+  const hlDx = -off + (vr.left - sr.left);
+  const hlDy = fr.top - sr.top;
+  hl?.drawInto(ctx, 'under', hlDx, hlDy, SW, SH);
   for (const b of list) {
     let drawn = false;
     if (!all && hasFx(getComputedStyle(b)) && !b.querySelector('img,p,h1,h2,h3,h4,h5,h6,li,figure,pre,div')) {
@@ -442,6 +447,7 @@ export function snapPage(reader, page, dpr) {
       ctx.drawImage(img, r.left + tx + (r.width - w) / 2, r.top + ty + (r.height - h) / 2, w, h);
     }
   }
+  hl?.drawInto(ctx, 'over', hlDx, hlDy, SW, SH);
   ctx.restore();
 
   // строка статуса: название, страница, процент, часы

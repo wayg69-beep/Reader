@@ -1,0 +1,696 @@
+// Выделение текста маркером: модель, отрисовка «как фломастером» и ввод пальцем.
+//
+// Выделение хранится как пара якорей (блок, смещение в тексте блока) — так же, как закладки и поиск,
+// поэтому оно переживает смену шрифта, полей и размера экрана. Рисуется на двух холстах поверх/под текстом
+// (см. .hl-layer), а для анимации листания — прямо в снимок страницы (snap.js).
+import { caretRangeAt, clamp, textOffsetIn } from './util.js';
+
+/** true — выделение «прилипает» к границам слов (удобно пальцем); false — точность до буквы. */
+const SNAP_WORDS = true;
+
+// ------------------------------------------------------------------ концы мазка --
+// Профиль конца: точки [t, d], где t — положение сверху вниз (0…1), d — вынос наружу в долях высоты строки
+// (минус — срез внутрь). Левых и правых вариантов по 12; каждый ещё случайно зеркалится по вертикали
+// и масштабируется, так что одинаковые концы на странице почти не встречаются.
+const L_ENDS = [
+  [[0, 0.1], [1, -0.05]], // почти ровный
+  [[0, 0.34], [1, -0.16]], // скос «долотом» сверху
+  [[0, -0.18], [1, 0.32]], // скос снизу
+  [[0, -0.06], [0.28, 0.12], [0.5, 0.2], [0.74, 0.12], [1, -0.06]], // округлый
+  [[0, 0.16], [0.3, 0.03], [0.5, -0.12], [0.7, 0.03], [1, 0.16]], // выемка
+  [[0, 0.05], [0.2, 0.18], [0.4, -0.04], [0.6, 0.13], [0.8, -0.07], [1, 0.09]], // волнистый
+  [[0, 0.36], [0.18, 0.17], [0.5, 0.04], [1, -0.02]], // острый верх
+  [[0, -0.02], [0.5, 0.05], [0.82, 0.2], [1, 0.38]], // острый низ
+  [[0, 0.22], [0.44, 0.22], [0.52, -0.06], [1, -0.06]], // ступенька
+  [[0, -0.12], [0.5, -0.24], [1, -0.1]], // срезан внутрь
+  [[0, 0.1], [0.12, 0.23], [0.26, 0.04], [0.4, 0.21], [0.55, 0], [0.7, 0.17], [0.85, 0.03], [1, 0.12]], // рваный
+  [[0, -0.1], [0.15, 0.08], [0.5, 0.22], [0.85, 0.08], [1, -0.1]], // мягкий овал
+];
+const R_ENDS = [
+  [[0, -0.04], [1, 0.12]],
+  [[0, -0.2], [1, 0.3]],
+  [[0, 0.33], [1, -0.15]],
+  [[0, -0.08], [0.3, 0.1], [0.5, 0.22], [0.7, 0.13], [1, -0.08]],
+  [[0, 0.14], [0.35, 0], [0.55, -0.14], [0.75, 0.02], [1, 0.17]],
+  [[0, 0.12], [0.18, -0.05], [0.38, 0.15], [0.58, -0.02], [0.8, 0.17], [1, 0.02]],
+  [[0, -0.02], [0.45, 0.06], [0.8, 0.2], [1, 0.36]],
+  [[0, 0.38], [0.2, 0.2], [0.55, 0.05], [1, -0.04]],
+  [[0, -0.05], [0.5, -0.05], [0.56, 0.22], [1, 0.22]],
+  [[0, -0.1], [0.5, -0.22], [1, -0.12]],
+  [[0, 0.12], [0.14, 0.02], [0.3, 0.22], [0.45, 0.05], [0.6, 0.2], [0.78, 0], [0.9, 0.15], [1, 0.06]],
+  [[0, -0.12], [0.2, 0.1], [0.5, 0.2], [0.8, 0.1], [1, -0.08]],
+];
+export const END_VARIANTS = { left: L_ENDS.length, right: R_ENDS.length };
+
+/** Небольшой детерминированный генератор: вид мазка не «мигает» при перерисовке. */
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Многоугольник со скруглёнными углами (радиус у каждой вершины свой; длинные стороны остаются прямыми). */
+function roundedPoly(path, P, R) {
+  const n = P.length;
+  const v = P.map((p, i) => {
+    const a = P[(i - 1 + n) % n];
+    const b = P[(i + 1) % n];
+    const da = Math.hypot(a[0] - p[0], a[1] - p[1]) || 1e-6;
+    const db = Math.hypot(b[0] - p[0], b[1] - p[1]) || 1e-6;
+    const ra = Math.min(R[i], da / 2) / da;
+    const rb = Math.min(R[i], db / 2) / db;
+    return { p, a: [p[0] + (a[0] - p[0]) * ra, p[1] + (a[1] - p[1]) * ra], b: [p[0] + (b[0] - p[0]) * rb, p[1] + (b[1] - p[1]) * rb] };
+  });
+  path.moveTo(v[0].b[0], v[0].b[1]);
+  for (let i = 1; i <= n; i++) {
+    const c = v[i % n];
+    path.lineTo(c.a[0], c.a[1]);
+    path.quadraticCurveTo(c.p[0], c.p[1], c.b[0], c.b[1]);
+  }
+  path.closePath();
+}
+
+/**
+ * Добавляет в path один мазок на одну строку. first/last — начало и конец всего выделения: там мазок
+ * выходит за буквы сильнее и края «рваней»; на переносах строк края спокойнее.
+ */
+function addBand(path, x0, x1, y0, y1, seed, first, last) {
+  const rnd = rng(seed);
+  const h = Math.max(4, y1 - y0);
+  const w = Math.max(2, x1 - x0);
+  const jy = () => (rnd() - 0.5) * h * 0.12;
+  // рука слегка «ведёт»: верх и низ мазка у левого и правого конца чуть расходятся по высоте
+  const tl = y0 - h * 0.05 + jy();
+  const tr = y0 - h * 0.05 + jy();
+  const bl = y1 + h * 0.01 + jy();
+  const br = y1 + h * 0.01 + jy();
+  const xl = x0 - (first ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
+  const xr = x1 + (last ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
+  const li = (rnd() * L_ENDS.length) | 0;
+  const ri = (rnd() * R_ENDS.length) | 0;
+  const lf = rnd() < 0.5;
+  const rf = rnd() < 0.5;
+  const la = (first ? 1.15 : 0.8) * (0.8 + rnd() * 0.7);
+  const ra = (last ? 1.15 : 0.8) * (0.8 + rnd() * 0.7);
+  const maxIn = w * 0.3; // срез внутрь не глубже трети мазка, даже у короткого слова
+  const prof = (def, flip) => {
+    const p = def.map(([t, d]) => [flip ? 1 - t : t, d]);
+    if (flip) p.reverse();
+    return p;
+  };
+  const LP = prof(L_ENDS[li], lf).map(([t, d]) => [Math.min(xl - d * h * la, x0 + maxIn), tl + t * (bl - tl)]);
+  const RP = prof(R_ENDS[ri], rf).map(([t, d]) => [Math.max(xr + d * h * ra, x1 - maxIn), tr + t * (br - tr)]);
+
+  const nw = Math.min(4, Math.floor(w / (h * 3))); // лёгкая волна верхнего и нижнего края
+  const cr = h * 0.1;
+  const flat = 1e9;
+  const pts = [LP[0]];
+  const rad = [cr];
+  for (let i = 1; i <= nw; i++) {
+    const f = i / (nw + 1);
+    pts.push([LP[0][0] + (RP[0][0] - LP[0][0]) * f, LP[0][1] + (RP[0][1] - LP[0][1]) * f + (rnd() - 0.5) * h * 0.06]);
+    rad.push(flat);
+  }
+  RP.forEach((p, i) => {
+    pts.push(p);
+    rad.push(i === 0 || i === RP.length - 1 ? cr : flat);
+  });
+  const A = RP[RP.length - 1];
+  const B = LP[LP.length - 1];
+  for (let i = 1; i <= nw; i++) {
+    const f = i / (nw + 1);
+    pts.push([A[0] + (B[0] - A[0]) * f, A[1] + (B[1] - A[1]) * f + (rnd() - 0.5) * h * 0.06]);
+    rad.push(flat);
+  }
+  for (let i = LP.length - 1; i >= 1; i--) {
+    pts.push(LP[i]);
+    rad.push(i === LP.length - 1 ? cr : flat);
+  }
+  roundedPoly(path, pts, rad);
+}
+
+// -------------------------------------------------------------------- текст → точки --
+/** Текстовый узел и смещение в нём для смещения внутри блока. isEnd — граница конца (на стыке узлов берём конец левого). */
+function pointAt(block, offset, isEnd) {
+  const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  let n;
+  let sum = 0;
+  let last = null;
+  while ((n = w.nextNode())) {
+    const len = n.nodeValue.length;
+    if (!len) continue;
+    last = n;
+    if (isEnd ? (offset > sum && offset <= sum + len) || (offset === 0 && sum === 0) : offset < sum + len) {
+      return { node: n, off: clamp(offset - sum, 0, len) };
+    }
+    sum += len;
+  }
+  return last ? { node: last, off: last.nodeValue.length } : null;
+}
+
+const cmp = (a, b) => a.b - b.b || a.o - b.o;
+const PROBES = [[0, 0], [0, -5], [0, 5], [0, -11], [0, 11], [0, -20], [0, 20], [0, -32], [0, 32]];
+let uidN = 0;
+const uid = () => Date.now().toString(36) + (uidN++).toString(36) + Math.floor(Math.random() * 1296).toString(36);
+
+export class Highlighter {
+  constructor(reader) {
+    this.reader = reader;
+    this.items = []; // сохранённые выделения книги (тот же массив, что и rec.highlights)
+    this.drafts = []; // то, что выделено сейчас и ещё не подтверждено галочкой
+    this.geo = new Map(); // id → строки выделения в координатах потока текста
+    this.ver = 0; // растёт при любом изменении — по нему сбрасываются снимки страниц для листания
+    this.active = false;
+    this.style = { color: '#ffe14d', alpha: 55, mode: 'under' };
+    this.drag = null;
+    this._raf = 0;
+    const mk = () => {
+      const c = document.createElement('canvas');
+      c.className = 'hl-layer';
+      c.setAttribute('aria-hidden', 'true');
+      return c;
+    };
+    this.under = mk(); // под текстом: буквы не красит
+    this.over = mk(); // над текстом: буквы тонируются с учётом непрозрачности
+    reader.stage.insertBefore(this.under, reader.viewport);
+    reader.viewport.after(this.over);
+    this._bindInput();
+  }
+
+  // ----------------------------------------------------------------- данные --
+  setItems(list) {
+    this.items = list || [];
+    this.geo.clear();
+    this.touch();
+  }
+
+  /** Книга закрыта: забываем всё, что связано с ней (сами данные остались в записи библиотеки). */
+  detach() {
+    this.stopSelecting();
+    this.items = [];
+    this.drafts = [];
+    this.geo.clear();
+    this.ver++;
+    for (const c of [this.under, this.over]) c.getContext('2d').clearRect(0, 0, c.width, c.height);
+  }
+
+  remove(id) {
+    const i = this.items.findIndex((x) => x.id === id);
+    if (i < 0) return false;
+    this.items.splice(i, 1);
+    this.geo.delete(id);
+    this.touch();
+    return true;
+  }
+
+  hasAny() {
+    return this._forChapter().length > 0;
+  }
+
+  _forChapter() {
+    const ch = this.reader.ch;
+    return [...this.items.filter((i) => i.ch === ch), ...this.drafts.filter((i) => i.ch === ch && i.s && i.e)];
+  }
+
+  // -------------------------------------------------------------- перерисовка --
+  /** Вёрстка изменилась (шрифт, поля, глава): геометрию нужно посчитать заново. */
+  invalidate() {
+    this.geo.clear();
+    this.schedule();
+  }
+
+  /** Данные изменились: сбрасываем снимки страниц и перерисовываем. */
+  touch() {
+    this.ver++;
+    this.reader._snaps?.clear();
+    this.schedule();
+  }
+
+  schedule() {
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(() => {
+      this._raf = 0;
+      this.paint();
+    });
+  }
+
+  paint() {
+    const r = this.reader;
+    const live = r.book && r.visible;
+    const list = live ? this._forChapter() : [];
+    const sr = r.stage.getBoundingClientRect();
+    const vr = r.viewport.getBoundingClientRect();
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    for (const c of [this.under, this.over]) {
+      const w = Math.max(1, Math.round(vr.width * dpr));
+      const h = Math.max(1, Math.round(vr.height * dpr));
+      if (c.width !== w || c.height !== h) {
+        c.width = w;
+        c.height = h;
+      }
+      c.style.cssText = `left:${vr.left - sr.left}px;top:${vr.top - sr.top}px;width:${vr.width}px;height:${vr.height}px`;
+    }
+    const fr = r.flow.getBoundingClientRect();
+    const pages = r.s?.mode !== 'scroll';
+    // постранично: положение страницы известно точно (не зависит от анимации сдвига); прокрутка — по живым координатам
+    const dx = pages ? -r.page * r.step : fr.left - vr.left;
+    const dy = fr.top - vr.top;
+    for (const [c, mode] of [[this.under, 'under'], [this.over, 'over']]) {
+      const ctx = c.getContext('2d');
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.clearRect(0, 0, c.width, c.height);
+      if (!list.length) continue;
+      ctx.scale(dpr, dpr);
+      this.drawInto(ctx, mode, dx, dy, vr.width, vr.height, list);
+    }
+  }
+
+  /**
+   * Рисует выделения одного слоя. Холст в логических пикселях; координата на холсте = координата в потоке + (dx, dy).
+   * Выделения одного сеанса (общий g) и одного цвета сливаются в один контур, поэтому где мазки перекрываются,
+   * непрозрачность не удваивается.
+   */
+  drawInto(ctx, mode, dx, dy, W, H, list = this._forChapter()) {
+    const groups = new Map();
+    for (const it of list) {
+      if (it.mode !== mode) continue;
+      const lines = this._geo(it).lines;
+      if (!lines.length) continue;
+      const key = `${it.g}|${it.color}|${it.alpha}`;
+      let grp = groups.get(key);
+      if (!grp) groups.set(key, (grp = { path: new Path2D(), color: it.color, alpha: it.alpha, n: 0 }));
+      lines.forEach((l, i) => {
+        const x0 = l.x0 + dx;
+        const x1 = l.x1 + dx;
+        const y0 = l.y0 + dy;
+        const y1 = l.y1 + dy;
+        if (x1 < -40 || x0 > W + 40 || y1 < -40 || y0 > H + 40) return;
+        addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1);
+        grp.n++;
+      });
+    }
+    if (!groups.size) return;
+    ctx.save();
+    for (const g of groups.values()) {
+      if (!g.n) continue;
+      ctx.globalAlpha = clamp(g.alpha / 100, 0, 1);
+      ctx.fillStyle = g.color;
+      ctx.fill(g.path);
+    }
+    ctx.restore();
+  }
+
+  // ----------------------------------------------------------------- геометрия --
+  _geo(it) {
+    let g = this.geo.get(it.id);
+    if (!g) this.geo.set(it.id, (g = { lines: this._lines(it) }));
+    return g;
+  }
+
+  /** Строки выделения: сплошные полосы без промежутков между словами и между соседними кусками текста (<em>, <a>…). */
+  _lines(it) {
+    const r = this.reader;
+    const bs = r.blocks[it.s?.b];
+    const be = r.blocks[it.e?.b];
+    if (!bs || !be) return [];
+    const a = pointAt(bs, it.s.o, false);
+    const b = pointAt(be, it.e.o, true);
+    if (!a || !b) return [];
+    const fr = r.flow.getBoundingClientRect();
+    const rg = document.createRange();
+    const lines = [];
+    const w = document.createTreeWalker(r.flow, NodeFilter.SHOW_TEXT);
+    w.currentNode = a.node;
+    let n = a.node;
+    for (let guard = 0; n && guard < 40000; guard++) {
+      const from = n === a.node ? a.off : 0;
+      const to = n === b.node ? b.off : n.nodeValue.length;
+      if (to > from) {
+        rg.setStart(n, from);
+        rg.setEnd(n, to);
+        for (const q of rg.getClientRects()) {
+          if (q.width < 0.5 || q.height < 2) continue;
+          const x0 = q.left - fr.left;
+          const x1 = q.right - fr.left;
+          const y0 = q.top - fr.top;
+          const y1 = q.bottom - fr.top;
+          const thr = q.height * 0.3;
+          let L = null;
+          for (let k = lines.length - 1; k >= 0 && k >= lines.length - 4; k--) {
+            const c = lines[k];
+            const ov = Math.min(c.y1, y1) - Math.max(c.y0, y0);
+            if (ov >= 0.5 * Math.min(c.y1 - c.y0, y1 - y0) && x0 <= c.x1 + thr && x1 >= c.x0 - thr) {
+              L = c;
+              break;
+            }
+          }
+          if (L) {
+            L.x0 = Math.min(L.x0, x0);
+            L.x1 = Math.max(L.x1, x1);
+            if (x1 - x0 > L.w) {
+              L.w = x1 - x0;
+              L.y0 = y0;
+              L.y1 = y1;
+            }
+          } else lines.push({ x0, x1, y0, y1, w: x1 - x0 });
+        }
+      }
+      if (n === b.node) break;
+      n = w.nextNode();
+    }
+    return lines;
+  }
+
+  // ------------------------------------------------------------- сеанс выделения --
+  startSelecting(style, onDrafts) {
+    this.style = { ...style };
+    this.drafts = [];
+    this.group = 'g' + uid();
+    this.onDrafts = onDrafts;
+    this.active = true;
+    this.reader.selecting = true;
+    this.reader.root.classList.add('hl-sel');
+  }
+
+  stopSelecting() {
+    this._cancelDrag();
+    this.active = false;
+    this.reader.selecting = false;
+    this.reader.root.classList.remove('hl-sel');
+  }
+
+  /** Цвет, непрозрачность и положение меняются у всего, что выделено в этом сеансе, сразу. */
+  setStyle(patch) {
+    Object.assign(this.style, patch);
+    for (const d of this.drafts) Object.assign(d, { color: this.style.color, alpha: this.style.alpha, mode: this.style.mode });
+    this.touch();
+  }
+
+  undo() {
+    this._cancelDrag();
+    if (!this.drafts.length) return;
+    const d = this.drafts.pop();
+    this.geo.delete(d.id);
+    this.touch();
+    this.onDrafts?.();
+  }
+
+  cancel() {
+    this.stopSelecting();
+    for (const d of this.drafts) this.geo.delete(d.id);
+    this.drafts = [];
+    this.touch();
+  }
+
+  /** Подтвердить: выделения попадают в книгу. Возвращает их число. */
+  commit() {
+    this._cancelDrag();
+    const ok = this.drafts.filter((d) => this._valid(d));
+    for (const d of ok) {
+      this._meta(d);
+      this.items.push(d);
+    }
+    this.drafts = [];
+    this.stopSelecting();
+    this.touch();
+    return ok.length;
+  }
+
+  _valid(d) {
+    return !!(d.s && d.e && cmp(d.s, d.e) < 0);
+  }
+
+  /** Для списка выделений: выдержка, глава, примерное место в книге. */
+  _meta(it) {
+    const r = this.reader;
+    let text = '';
+    const a = pointAt(r.blocks[it.s.b], it.s.o, false);
+    const b = pointAt(r.blocks[it.e.b], it.e.o, true);
+    if (a && b) {
+      const rg = document.createRange();
+      rg.setStart(a.node, a.off);
+      rg.setEnd(b.node, b.off);
+      text = rg.toString().replace(/\s+/g, ' ').trim();
+    }
+    it.text = text.length > 240 ? text.slice(0, 240).trimEnd() + '…' : text;
+    it.title = r.book.titleFor(it.ch);
+    const len = r.book.chapters[it.ch].len;
+    const frac = r.blocks.length ? it.s.b / r.blocks.length : 0;
+    it.percent = clamp((r.cum[it.ch] + len * frac) / r.total, 0, 1);
+    it.ts = Date.now();
+  }
+
+  // --------------------------------------------------------------------- ввод --
+  _bindInput() {
+    const st = this.reader.stage;
+    st.addEventListener('pointerdown', (e) => this._down(e));
+    st.addEventListener('pointermove', (e) => this._move(e));
+    st.addEventListener('pointerup', (e) => this._up(e));
+    st.addEventListener('pointercancel', (e) => this._up(e));
+    for (const t of ['contextmenu', 'selectstart', 'dragstart']) {
+      st.addEventListener(t, (e) => {
+        if (this.active) e.preventDefault();
+      });
+    }
+  }
+
+  _down(e) {
+    if (!this.active || this.drag || !e.isPrimary || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    const c = this._caret(e.clientX, e.clientY);
+    if (!c) return;
+    e.preventDefault();
+    try {
+      this.reader.stage.setPointerCapture(e.pointerId);
+    } catch {
+      /* не страшно */
+    }
+    const d = {
+      id: uid(),
+      g: this.group,
+      ch: this.reader.ch,
+      s: null,
+      e: null,
+      color: this.style.color,
+      alpha: this.style.alpha,
+      mode: this.style.mode,
+      seed: (Math.random() * 4294967296) >>> 0,
+    };
+    this.drafts.push(d);
+    this.drag = { id: e.pointerId, a: c, f: c, x: e.clientX, y: e.clientY, d, raf: 0, turn: 0, dir: 0, scrolling: false };
+    this._apply();
+  }
+
+  _move(e) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.id) return;
+    e.preventDefault();
+    d.x = e.clientX;
+    d.y = e.clientY;
+    this._edgeCheck();
+    if (!d.raf) {
+      d.raf = requestAnimationFrame(() => {
+        d.raf = 0;
+        this._follow();
+      });
+    }
+  }
+
+  _up(e) {
+    const d = this.drag;
+    if (!d || e.pointerId !== d.id) return;
+    this._follow();
+    const draft = d.d;
+    this._cancelDrag();
+    try {
+      this.reader.stage.releasePointerCapture(e.pointerId);
+    } catch {
+      /* ignore */
+    }
+    if (!this._valid(draft)) {
+      const i = this.drafts.indexOf(draft);
+      if (i >= 0) this.drafts.splice(i, 1);
+      this.geo.delete(draft.id);
+      this.touch();
+    }
+    this.onDrafts?.();
+  }
+
+  _cancelDrag() {
+    const d = this.drag;
+    if (!d) return;
+    clearTimeout(d.turn);
+    cancelAnimationFrame(d.raf);
+    this.drag = null;
+  }
+
+  /** Конец выделения следует за пальцем. */
+  _follow() {
+    const d = this.drag;
+    if (!d) return;
+    const c = this._caret(d.x, d.y);
+    if (c && (c.b !== d.f.b || c.o !== d.f.o)) {
+      d.f = c;
+      this._apply();
+    }
+  }
+
+  _apply() {
+    const d = this.drag;
+    const A = this._word(d.a);
+    const F = this._word(d.f);
+    // начало — слева в тексте независимо от того, в какую сторону вели палец
+    if (cmp(A.s, F.s) <= 0) {
+      d.d.s = A.s;
+      d.d.e = F.e;
+    } else {
+      d.d.s = F.s;
+      d.d.e = A.e;
+    }
+    this.geo.delete(d.d.id);
+    this.touch();
+    this.onDrafts?.();
+  }
+
+  /** Слово под точкой (границы — по пробелам); если «прилипание» выключено или это пустое место — сама точка. */
+  _word(p) {
+    if (!SNAP_WORDS) return { s: p, e: p };
+    const text = this.reader.blocks[p.b]?.textContent || '';
+    const n = text.length;
+    const sp = (i) => /\s/.test(text[i]);
+    let i = p.o;
+    if (!(i < n && !sp(i))) {
+      if (i > 0 && !sp(i - 1)) i -= 1;
+      else {
+        let j = i;
+        while (j < n && sp(j)) j++;
+        if (j < n) i = j;
+        else {
+          j = i;
+          while (j > 0 && sp(j - 1)) j--;
+          if (j > 0) i = j - 1;
+          else return { s: p, e: p };
+        }
+      }
+    }
+    let a = i;
+    while (a > 0 && !sp(a - 1)) a--;
+    let b = i + 1;
+    while (b < n && !sp(b)) b++;
+    return { s: { b: p.b, o: a }, e: { b: p.b, o: b } };
+  }
+
+  /** Позиция в тексте под точкой экрана: { b, o } — блок и смещение. */
+  _caret(x, y) {
+    const r = this.reader;
+    const vr = r.viewport.getBoundingClientRect();
+    const cx = clamp(x, vr.left + 1, vr.right - 1);
+    const cy = clamp(y, vr.top + 1, vr.bottom - 1);
+    r.root.classList.add('probing'); // панели меню не должны перехватывать точку
+    try {
+      for (const [dx, dy] of PROBES) {
+        const rg = caretRangeAt(cx + dx, clamp(cy + dy, vr.top + 1, vr.bottom - 1));
+        const t = rg && this._anchor(rg);
+        if (t) return t;
+      }
+    } finally {
+      r.root.classList.remove('probing');
+    }
+    return null;
+  }
+
+  _anchor(rg) {
+    const flow = this.reader.flow;
+    let node = rg.startContainer;
+    let off = rg.startOffset;
+    if (!flow.contains(node)) return null;
+    if (node.nodeType !== 3) {
+      const kid = node.childNodes[off];
+      const ref = kid || node.lastChild;
+      if (!ref) return null;
+      let t = null;
+      if (ref.nodeType === 3) t = ref;
+      else {
+        const w = document.createTreeWalker(ref, NodeFilter.SHOW_TEXT);
+        for (let x = w.nextNode(); x; x = w.nextNode()) {
+          if (!x.nodeValue.trim()) continue;
+          t = x;
+          if (kid) break;
+        }
+      }
+      if (!t) return null;
+      node = t;
+      off = kid ? 0 : t.nodeValue.length;
+    }
+    const block = node.parentElement?.closest('[data-b]');
+    if (!block || !flow.contains(block)) return null;
+    return { b: Number(block.dataset.b), o: textOffsetIn(block, node, off) };
+  }
+
+  // ---------------------------------------------- листание во время выделения --
+  /** Куда тянут палец: -1/+1 — к краю (страница назад/вперёд; в прокрутке — скорость), 0 — не у края. */
+  _edgeDir() {
+    const r = this.reader;
+    const d = this.drag;
+    const sr = r.stage.getBoundingClientRect();
+    const vr = r.viewport.getBoundingClientRect();
+    if (r.s.mode === 'scroll') {
+      const bar = r.root.querySelector('#bottombar');
+      const bottom = Math.min(vr.bottom, bar ? bar.getBoundingClientRect().top : vr.bottom) - 28;
+      const top = vr.top + 28;
+      if (d.y < top) return -clamp((top - d.y) / 28, 0.2, 1);
+      if (d.y > bottom) return clamp((d.y - bottom) / 28, 0.2, 1);
+      return 0;
+    }
+    // полоса у края — в поле за текстом, чтобы последнее слово строки можно было выделить без перелистывания
+    const lx = Math.max(vr.left - 2, sr.left + 12);
+    const rx = Math.min(vr.right + 2, sr.right - 12);
+    return d.x <= lx ? -1 : d.x >= rx ? 1 : 0;
+  }
+
+  _edgeCheck() {
+    const d = this.drag;
+    d.dir = this._edgeDir();
+    if (!d.dir) {
+      clearTimeout(d.turn);
+      d.turn = 0;
+      return;
+    }
+    if (this.reader.s.mode === 'scroll') {
+      if (!d.scrolling) {
+        d.scrolling = true;
+        this._scrollLoop();
+      }
+    } else if (!d.turn) d.turn = setTimeout(() => this._turn(), 450);
+  }
+
+  _turn() {
+    const d = this.drag;
+    if (!d) return;
+    d.turn = 0;
+    const dir = this._edgeDir();
+    if (!dir) return;
+    const r = this.reader;
+    const p = r.page + dir;
+    if (p >= 0 && p < r.pages) r.goPage(p, false);
+    requestAnimationFrame(() => this._follow());
+    d.turn = setTimeout(() => this._turn(), 650);
+  }
+
+  _scrollLoop() {
+    const d = this.drag;
+    if (!d) return;
+    d.dir = this._edgeDir();
+    if (!d.dir) {
+      d.scrolling = false;
+      return;
+    }
+    this.reader.viewport.scrollTop += d.dir * 14;
+    this._follow();
+    requestAnimationFrame(() => this._scrollLoop());
+  }
+}

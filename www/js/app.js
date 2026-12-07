@@ -5,6 +5,7 @@ import { parseBook } from './parsers/index.js';
 import { Reader } from './reader.js';
 import { cfg } from './config.js';
 import { createSettingsUI } from './settings-ui.js';
+import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
 
@@ -604,6 +605,7 @@ async function startReading(rec, book) {
   state.book = book;
   rec.lastOpen = Date.now();
   rec.bookmarks ||= [];
+  rec.highlights ||= [];
   library.save(rec).catch(() => {});
   $('#library').hidden = true;
   readerEl.hidden = false;
@@ -615,7 +617,7 @@ async function startReading(rec, book) {
   pushLayer(closeReader, 'reader');
   if (cfg.g.autoFull) setFullscreen(true);
   currentBrightness().then((v) => (brightCache = v));
-  await reader.open(book, rec.pos);
+  await reader.open(book, rec.pos, rec.highlights);
   updateWakeLock();
 }
 
@@ -630,6 +632,7 @@ function leaveReader() {
 function closeReader() {
   if (readerEl.hidden) return;
   closeFind();
+  finishHl(false);
   panels.left?.close();
   panels.right?.close();
   releaseBrightness();
@@ -695,6 +698,7 @@ const RUN = {
   toc: () => openLeft('toc'),
   bookmarks: () => openLeft('bm'),
   addbm: () => toggleBookmark(),
+  highlight: () => openHl(),
   search: () => openFind(),
   settings: () => openSettings(),
   library: () => leaveReader(),
@@ -817,6 +821,7 @@ let tuneBase = 0;
 let brightCache = 50;
 let pinchBase = 0;
 attachGestures($('#stage'), {
+  blocked: () => reader.selecting,
   config: () => cfg.g,
   mode: () => cfg.g.mode,
   fired: () => (reader.gestureAt = Date.now()),
@@ -925,7 +930,7 @@ function openLeft(tab = 'toc') {
     b.dataset.id = id;
     return b;
   };
-  tabs.append(tabBtn('toc', 'Содержание'), tabBtn('bm', 'Закладки'));
+  tabs.append(tabBtn('toc', 'Содержание'), tabBtn('bm', 'Закладки'), tabBtn('hl', 'Выделения'));
   panel.body.append(tabs, list);
 
   const go = async (target) => {
@@ -970,12 +975,38 @@ function openLeft(tab = 'toc') {
       list.append(row);
     }
   };
+  const renderHl = () => {
+    const items = [...reader.hl.items].sort((a, b) => a.ch - b.ch || a.s.b - b.s.b || a.s.o - b.s.o);
+    if (!items.length) {
+      list.append(el('div', { class: 'empty-note', text: 'Выделений пока нет' }));
+      return;
+    }
+    for (const it of items) {
+      const chip = el('span', { class: 'hl-chip', style: `background:${it.color};opacity:${Math.max(0.35, it.alpha / 100)}` });
+      const where = it.mode === 'over' ? 'над текстом' : 'под текстом';
+      const row = el('div', { class: 'list-item', style: 'cursor:pointer', role: 'button', tabindex: '0' },
+        chip,
+        el('div', { class: 'main' },
+          el('div', { class: 'l1', text: it.text || '(без текста)' }),
+          el('div', { class: 'l2', text: `${it.title || ''} · ${pct(it.percent || 0)} · ${where}` })),
+        el('button', { class: 'icon-btn', 'aria-label': 'Удалить выделение', onclick: (e) => {
+          e.stopPropagation();
+          reader.hl.remove(it.id);
+          library.save(state.rec).catch(() => {});
+          render();
+        } }, iconEl('i-trash')));
+      row.addEventListener('click', () => go({ ch: it.ch, b: it.s.b, o: it.s.o }));
+      row.addEventListener('keydown', (e) => e.key === 'Enter' && row.click());
+      list.append(row);
+    }
+  };
   function render() {
     list.replaceChildren();
     tabs.querySelectorAll('button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.id === panel.tab)));
-    panel.setTitle(panel.tab === 'toc' ? 'Содержание' : 'Закладки');
+    panel.setTitle(panel.tab === 'toc' ? 'Содержание' : panel.tab === 'bm' ? 'Закладки' : 'Выделения');
     if (panel.tab === 'toc') renderToc();
-    else renderBm();
+    else if (panel.tab === 'bm') renderBm();
+    else renderHl();
   }
   panel.refresh = () => panel.tab === 'bm' && render();
   render();
@@ -1057,6 +1088,93 @@ async function gotoHit(i) {
   if (block) reader.flash(block, h.o, h.len);
   reader.setHits(hitsForChapter);
 }
+
+// ---- выделение маркером: панель вместо меню, мазки пальцем, «галочка» сохраняет, «крестик» отменяет
+const hlStyle = { color: '#ffe14d', alpha: 55, mode: 'under', ...prefs.get('hl', {}) };
+const hl = { on: false, layer: false };
+
+function syncHlUi() {
+  $('#hl-under').setAttribute('aria-pressed', String(hlStyle.mode !== 'over'));
+  $('#hl-over').setAttribute('aria-pressed', String(hlStyle.mode === 'over'));
+  const a = $('#hl-alpha');
+  a.value = hlStyle.alpha;
+  a.style.setProperty('--p', ((hlStyle.alpha - 5) / 95) * 100 + '%');
+  $('#hl-alpha-val').textContent = hlStyle.alpha + '%';
+  $('#hl-undo').disabled = !reader.hl.drafts.length;
+}
+
+function openHl() {
+  if (!state.rec || !reader.book || hl.on) return;
+  closeFind();
+  panels.left?.close();
+  panels.right?.close();
+  $('#note').hidden = true;
+  hl.on = true;
+  readerEl.classList.add('hlmode');
+  $('#hlbar').hidden = false;
+  $('#hlbar').classList.remove('folded');
+  setMenu(true);
+  $('#hl-color').replaceChildren(
+    colorField({
+      label: 'Цвет', value: hlStyle.color, memKey: 'hl-color', fallback: '#ffe14d',
+      onChange: (hex) => {
+        hlStyle.color = hex;
+        reader.hl.setStyle({ color: hex });
+      },
+    }),
+  );
+  reader.hl.startSelecting(hlStyle, syncHlUi);
+  syncHlUi();
+  if (!hl.layer) {
+    hl.layer = true;
+    pushLayer(() => {
+      hl.layer = false;
+      finishHl(false); // «назад» — отмена
+    }, 'hl');
+  }
+}
+
+function finishHl(save) {
+  if (!hl.on) return;
+  hl.on = false;
+  let added = 0;
+  if (save) {
+    added = reader.hl.commit();
+    if (added) library.save(state.rec).catch(() => {});
+  } else reader.hl.cancel();
+  prefs.set('hl', hlStyle);
+  readerEl.classList.remove('hlmode');
+  $('#hlbar').hidden = true;
+  $('#hl-color').replaceChildren();
+  if (hl.layer) {
+    hl.layer = false;
+    const i = layers.findIndex((l) => l.kind === 'hl');
+    if (i === layers.length - 1) closeTopLayer();
+    else if (i >= 0) layers.splice(i, 1);
+  }
+  setMenu(false);
+  if (save) toast(added ? (added > 1 ? 'Выделения сохранены' : 'Выделение сохранено') : 'Ничего не выделено');
+}
+
+$('#b-hl').addEventListener('click', openHl);
+$('#hl-done').addEventListener('click', () => finishHl(true));
+$('#hl-cancel').addEventListener('click', () => finishHl(false));
+$('#hl-undo').addEventListener('click', () => reader.hl.undo());
+$('#hl-prev').addEventListener('click', () => reader.prev());
+$('#hl-next').addEventListener('click', () => reader.next());
+$('#hl-fold').addEventListener('click', () => $('#hlbar').classList.toggle('folded'));
+for (const [id, mode] of [['hl-under', 'under'], ['hl-over', 'over']]) {
+  $('#' + id).addEventListener('click', () => {
+    hlStyle.mode = mode;
+    reader.hl.setStyle({ mode });
+    syncHlUi();
+  });
+}
+$('#hl-alpha').addEventListener('input', (e) => {
+  hlStyle.alpha = Number(e.target.value);
+  reader.hl.setStyle({ alpha: hlStyle.alpha });
+  syncHlUi();
+});
 
 // ---- о программе
 function openAbout() {
@@ -1198,6 +1316,12 @@ document.addEventListener('keydown', (e) => {
     case 'а':
     case 'А':
       toggleFullscreen();
+      break;
+    case 'h':
+    case 'H':
+    case 'р':
+    case 'Р':
+      openHl();
       break;
     case '+':
     case '=':

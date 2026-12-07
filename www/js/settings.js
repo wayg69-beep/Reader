@@ -72,6 +72,7 @@ export const ACTIONS = [
   ['toc', 'Содержание'],
   ['bookmarks', 'Закладки'],
   ['addbm', 'Быстрая закладка'],
+  ['highlight', 'Выделение текста'],
   ['search', 'Поиск'],
   ['settings', 'Настройки'],
   ['library', 'В библиотеку'],

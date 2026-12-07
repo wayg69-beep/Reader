@@ -22,6 +22,10 @@ export function attachGestures(stage, h) {
 
   stage.addEventListener('touchstart', (e) => {
     clearTimeout(longTimer);
+    if (h.blocked?.()) {
+      g = null; // идёт выделение маркером: свайпы, долгий тап и щипок не нужны
+      return;
+    }
     const r = stage.getBoundingClientRect();
     if (e.touches.length === 1) {
       const t = e.touches[0];
