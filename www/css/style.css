@@ -554,3 +554,36 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .hlbar.folded #hl-fold .ic { transform: rotate(180deg); }
 .hl-chip { width: 22px; height: 22px; border-radius: 6px; flex: none; box-shadow: 0 0 0 1px var(--ui-line); }
 .hl-actions .icon-btn[aria-pressed="true"] { background: rgba(138, 180, 248, .3); color: var(--accent); }
+
+/* ---- широкий экран (телефон в ландшафте, планшет): вся панель выделения в одну строку ---- */
+.hl-over-sw { display: none; }
+@media (min-width: 620px) {
+  #reader.hlmode .bar.bottom { padding-top: 6px; padding-bottom: calc(6px + var(--sa-bottom, env(safe-area-inset-bottom))); }
+  .hlbar { display: flex; align-items: center; gap: 8px; max-height: none; overflow: visible; }
+  .hlbar .hl-narrow, #hl-prev, #hl-next, .hl-actions .grow { display: none; }
+  .hl-actions { display: contents; }
+  .hl-actions .icon-btn { width: 42px; height: 42px; flex: none; }
+  #hl-color { order: 1; flex: none; position: relative; }
+  .hlbar .hl-row { order: 2; flex: 1 1 0; min-width: 90px; max-width: 340px; padding: 0 2px; }
+  .hlbar .hl-over-sw { order: 3; flex: none; display: flex; align-items: center; gap: 8px; font-size: 13.5px; white-space: nowrap; padding: 0 4px; }
+  #hl-fold { order: 4; margin-left: auto; }
+  #hl-undo { order: 5; } #hl-erase { order: 6; } #hl-cancel { order: 7; } #hl-done { order: 8; margin-left: 2px; }
+  /* компактный выбор цвета: только образец; редактор всплывает над панелью */
+  #hl-color .cf { overflow: visible; width: auto; border-radius: 12px; }
+  #hl-color .cf-head { width: auto; min-height: 42px; padding: 3px 5px; gap: 0; }
+  #hl-color .cf-label, #hl-color .cf-code { display: none; }
+  #hl-color .cf-sw { width: 34px; height: 34px; }
+  #hl-color .cf-editor {
+    position: absolute; left: 0; bottom: calc(100% + 10px); z-index: 2; width: min(340px, 86vw);
+    max-height: calc(100vh - 100px); overflow-y: auto; padding: 14px;
+    background: var(--ui-card); border: 1px solid var(--ui-line); border-radius: 14px; box-shadow: 0 10px 32px rgba(0, 0, 0, .55);
+  }
+  /* «скрыть»: панель исчезает целиком, остаётся одна полупрозрачная кнопка — чтобы можно было выделить нижние строки */
+  #reader.hl-hidden[data-menu="open"] .bar.bottom { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; pointer-events: none; padding-top: 0; }
+  .hlbar.folded { justify-content: flex-end; }
+  .hlbar.folded .hl-actions .icon-btn:not(#hl-fold) { display: none; }
+  .hlbar.folded #hl-fold { pointer-events: auto; opacity: .4; background: rgba(24, 25, 30, .55); border-radius: 50%; margin-left: 0; }
+  .hlbar.folded #hl-fold:hover, .hlbar.folded #hl-fold:active { opacity: .9; }
+}
+/* узкий ландшафт: подпись «Непрозрачность» не нужна — остаётся полоса и проценты */
+@media (min-width: 620px) and (max-width: 860px) { .hlbar .hl-row .hl-lab { display: none; } }
