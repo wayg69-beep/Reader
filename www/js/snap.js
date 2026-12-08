@@ -352,12 +352,12 @@ export function snapPage(reader, page, dpr) {
     }
     ctx.fillStyle = st.color;
     ctx.fillText(str, x, base);
-    if (st.ul) {
+    if (st.ul || st.lt) {
+      // у слова, перенесённого на следующую строку, прямоугольник — только первой буквы: ширину берём по тексту куска
+      const lw = Math.max(rect.width, ctx.measureText(str).width);
       ctx.fillStyle = st.ulc || st.color;
-      ctx.fillRect(x, base + Math.max(1.5, st.size * 0.1), rect.width, 1);
-    } else if (st.lt) {
-      ctx.fillStyle = st.ulc || st.color;
-      ctx.fillRect(x, base - st.size * 0.3, rect.width, 1);
+      if (st.ul) ctx.fillRect(x, base + Math.max(1.5, st.size * 0.1), lw, 1);
+      else ctx.fillRect(x, base - st.size * 0.3, lw, 1);
     }
     ctx.globalAlpha = 1;
   };

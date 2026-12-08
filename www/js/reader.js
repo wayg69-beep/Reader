@@ -676,10 +676,15 @@ export class Reader {
       c.render(1);
       requestAnimationFrame(() => requestAnimationFrame(() => c.hide()));
     };
+    // время идёт по кадрам, а не по часам: если главный поток «встал» (тяжёлая страница — картинка, много ссылок),
+    // анимация продолжится с того же места, а не перескочит сразу в конец
+    let el = 0;
     const tick = (now) => {
       if (done) return;
       if (!t0) t0 = now;
-      const k = Math.min(1, (now - t0) / D);
+      el += Math.min(now - t0, 34);
+      t0 = now;
+      const k = Math.min(1, el / D);
       const e = ease(k);
       c.render(e);
       if (k >= 1) finish();
