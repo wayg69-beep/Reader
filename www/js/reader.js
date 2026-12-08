@@ -181,7 +181,8 @@ export class Reader {
     this._lastPos = null;
     this._dropPre();
     this.flow.style.transition = 'none';
-    this.lead = opts.lead ?? (opts.pos?.ld ? 1 : 0);
+    this.lead = opts.lead ?? opts.pos?.ld ?? (await this._leadFor(ch));
+    if (token !== this._token) return this._dropCover();
     this.tailEl = null;
     this.flow.innerHTML = (this.lead ? '<div class="lead" aria-hidden="true"></div>' : '') + html;
     linkify(this.flow);
@@ -261,6 +262,54 @@ export class Reader {
     this.flow.style.setProperty('--w', this.pw + 'px');
     this.flow.style.setProperty('--cw', colW + 'px');
     this.flow.style.setProperty('--h', this.H + 'px');
+  }
+
+  /**
+   * Со второй ли колонки начинается глава, если открыть её «с нуля» (из содержания, поиска…). Как в книге: если предыдущая
+   * глава кончилась в левой колонке, эта продолжает в правой; иначе — с левой. Считаем цепочкой по главам от начала книги.
+   */
+  async _leadFor(ch) {
+    this._measure();
+    if (this.cols !== 2 || this.s.mode === 'scroll' || ch <= 0) return 0;
+    const sig = [this.pw, this.H, this.gap, this._styleVer || 0].join('|');
+    if (this._leadSig !== sig) {
+      this._leadSig = sig;
+      this._leadMap = new Map([[0, 0]]);
+    }
+    let i = ch;
+    while (i > 0 && !this._leadMap.has(i)) i--;
+    const token = this._token;
+    for (; i < ch; i++) {
+      const n = await this._columnsOf(i);
+      if (token !== this._token || sig !== this._leadSig) return 0;
+      this._leadMap.set(i + 1, ((this._leadMap.get(i) || 0) + n) % 2);
+      await sleep(0); // не держим интерфейс
+    }
+    return this._leadMap.get(ch) || 0;
+  }
+
+  /** Сколько колонок займёт глава (без «ведущей»): меряем в скрытом блоке такой же вёрстки. */
+  async _columnsOf(i) {
+    const html = await this.book.getChapter(i);
+    const colW = (this.pw - this.gap) / 2;
+    const colStep = colW + this.gap;
+    const box = document.createElement('div');
+    box.className = 'book';
+    box.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;transform:none;--w:${this.pw}px;--cw:${colW}px;--h:${this.H}px`;
+    box.innerHTML = html;
+    this.viewport.append(box);
+    try {
+      const imgs = [...box.querySelectorAll('img')];
+      if (imgs.length) await Promise.race([Promise.all(imgs.map((m) => m.decode().catch(() => {}))), sleep(600)]);
+      const br = box.getBoundingClientRect();
+      const blocks = collectBlocks(box);
+      const last = blocks[blocks.length - 1];
+      const rects = last ? last.getClientRects() : [];
+      if (rects.length) return Math.floor((rects[rects.length - 1].left - br.left + 1) / colStep) + 1;
+      return Math.max(1, Math.ceil((box.scrollWidth + this.gap) / colStep));
+    } finally {
+      box.remove();
+    }
   }
 
   get minPage() {
@@ -919,7 +968,8 @@ export class Reader {
   async nextChapter() {
     if (this.ch < this.book.chapters.length - 1) {
       // на последнем развороте в правой колонке уже видно начало следующей главы — продолжаем с неё
-      const lead = this.tailEl && this.page === this.pages - 1 ? 1 : 0;
+      const lead = this.tailEl && this.page === this.pages - 1 ? 1 : undefined;
+      // (если глава открыта подряд, берём ту же чётность, что и при открытии из содержания)
       await this.showChapter(this.ch + 1, { flip: 'next', lead });
       return true;
     }
