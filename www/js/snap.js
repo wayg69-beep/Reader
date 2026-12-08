@@ -148,6 +148,19 @@ function svgDy(font, ls, lh, dpr) {
   return pr;
 }
 
+// text-decoration не наследуется, а «протягивается» сквозь вложенные теги: текст в <em> внутри <a> тоже подчёркнут.
+// Поэтому ищем подчёркивание у всех предков (до текста книги), а не только у ближайшего элемента.
+function decoOf(el, flow, cs0) {
+  for (let e = el; e && e !== flow.parentElement; e = e.parentElement) {
+    const cs = e === el ? cs0 : getComputedStyle(e);
+    const l = cs.textDecorationLine || '';
+    if (l.includes('underline')) return { ul: true, ulc: cs.textDecorationColor };
+    if (l.includes('line-through')) return { ul: false, ulc: cs.textDecorationColor, lt: true };
+    if (e === flow) break;
+  }
+  return { ul: false };
+}
+
 function hasFx(cs) {
   return parseFloat(cs.webkitTextStrokeWidth) > 0 || (cs.textShadow && cs.textShadow !== 'none');
 }
@@ -233,7 +246,7 @@ export function snapPage(reader, page, dpr) {
   const ty = -sr.top;
   const x0 = off;
   const x1 = off + pw;
-  const list = blocksOnPage(reader.blocks, fr.left, x0, x1);
+  const list = blocksOnPage(reader.sblocks || reader.blocks, fr.left, x0, x1);
 
   const range = document.createRange();
   const seen = new Set(); // текстовый узел не рисуем дважды (вложенные блоки)
@@ -262,8 +275,7 @@ export function snapPage(reader, page, dpr) {
       sw,
       sc: cs.webkitTextStrokeColor,
       shadow,
-      ul: (cs.textDecorationLine || '').includes('underline'),
-      ulc: cs.textDecorationColor,
+      ...decoOf(el, flow, cs),
       lh: cs.lineHeight,
       size: parseFloat(cs.fontSize) || 16,
     };
@@ -343,6 +355,9 @@ export function snapPage(reader, page, dpr) {
     if (st.ul) {
       ctx.fillStyle = st.ulc || st.color;
       ctx.fillRect(x, base + Math.max(1.5, st.size * 0.1), rect.width, 1);
+    } else if (st.lt) {
+      ctx.fillStyle = st.ulc || st.color;
+      ctx.fillRect(x, base - st.size * 0.3, rect.width, 1);
     }
     ctx.globalAlpha = 1;
   };

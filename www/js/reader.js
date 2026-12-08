@@ -32,6 +32,10 @@ export class Reader {
     this.page = 0;
     this.pages = 1;
     this.blocks = [];
+    this.sblocks = []; // блоки страницы вместе с «хвостом» (началом следующей главы в пустой колонке)
+    this.lead = 0; // 1 — глава начинается со второй колонки: первая занята концом предыдущей
+    this.tailEl = null;
+    this._tailHtml = null;
     this.cum = [0];
     this.total = 1;
     this.W = 0;
@@ -177,11 +181,24 @@ export class Reader {
     this._lastPos = null;
     this._dropPre();
     this.flow.style.transition = 'none';
-    this.flow.innerHTML = html;
+    this.lead = opts.lead ?? (opts.pos?.ld ? 1 : 0);
+    this.tailEl = null;
+    this.flow.innerHTML = (this.lead ? '<div class="lead" aria-hidden="true"></div>' : '') + html;
     linkify(this.flow);
     this.blocks = collectBlocks(this.flow);
     this.blocks.forEach((b, i) => (b.dataset.b = i));
+    this.sblocks = this.blocks;
     this._measure();
+    // начало следующей главы для пустой колонки в конце этой (двухколоночный режим)
+    this._tailHtml = null;
+    if (this.cols === 2 && this.s.mode !== 'scroll' && ch < this.book.chapters.length - 1) {
+      try {
+        this._tailHtml = await this.book.getChapter(ch + 1);
+      } catch {
+        this._tailHtml = null;
+      }
+      if (token !== this._token) return this._dropCover();
+    }
     await this._imagesReady();
     if (token !== this._token) {
       this._curl?.hide?.();
@@ -196,7 +213,7 @@ export class Reader {
     else if (opts.id && this.goId(opts.id)) {
       /* перешли к якорю */
     } else if (opts.pos) this.goPos(opts.pos);
-    else this.goPage(0, false);
+    else this.goPage(this.lead ? 1 : 0, false);
     this._changed(true);
     if (oldSnap) {
       const mine = this._curlReady() && this.cols <= 2 ? this._snap(this.page) : null;
@@ -246,8 +263,49 @@ export class Reader {
     this.flow.style.setProperty('--h', this.H + 'px');
   }
 
+  get minPage() {
+    return this.lead && this.pages > 1 ? 1 : 0;
+  }
+
+  _detachTail() {
+    this.tailEl?.remove();
+    this.tailEl = null;
+    this.sblocks = this.blocks;
+  }
+
+  /** Если в последнем развороте правая колонка пуста, показываем в ней начало следующей главы. */
+  _attachTail() {
+    this._detachTail();
+    if (!this._tailHtml || this.cols !== 2 || this.s.mode === 'scroll' || !this.blocks.length) return;
+    const last = this.blocks[this.blocks.length - 1];
+    const rects = last.getClientRects();
+    if (!rects.length) return;
+    const fr = this.flow.getBoundingClientRect();
+    const colStep = (this.pw - this.gap) / 2 + this.gap;
+    const col = Math.floor((rects[rects.length - 1].left - fr.left + 1) / colStep);
+    if (col % 2 !== 0) return; // последняя колонка — правая: пустоты нет
+    const t = document.createElement('div');
+    t.className = 'tail';
+    t.setAttribute('aria-hidden', 'true');
+    t.innerHTML = this._tailHtml;
+    t.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    t.querySelectorAll('a').forEach((a) => {
+      a.removeAttribute('href');
+      a.removeAttribute('data-href');
+      a.removeAttribute('data-ch');
+    });
+    this.flow.append(t);
+    this.tailEl = t;
+    this.sblocks = [...this.blocks, ...collectBlocks(t)];
+  }
+
   _paginate() {
     this.hl?.invalidate(); // вёрстка изменилась — строки выделений считаем заново
+    this._detachTail();
+    if (this.lead && (this.cols !== 2 || this.s.mode === 'scroll')) {
+      this.flow.querySelector(':scope > .lead')?.remove();
+      this.lead = 0;
+    }
     if (this.s.mode === 'scroll') {
       this.pages = 1;
       this.page = 0;
@@ -257,6 +315,7 @@ export class Reader {
     this.viewport.scrollTop = 0;
     const sw = this.flow.scrollWidth;
     this.pages = Math.max(1, Math.round((sw + this.gap) / this.step));
+    this._attachTail();
   }
 
   relayout(pos) {
@@ -299,6 +358,7 @@ export class Reader {
         b: Number(block.dataset.b),
         o: textOffsetIn(block, range.startContainer, range.startOffset),
         f,
+        ld: this.lead,
       };
       this._lastPos = pos;
       return pos;
@@ -308,7 +368,7 @@ export class Reader {
     for (const b of this.blocks) {
       const br = b.getBoundingClientRect();
       if (br.bottom > vr.top && br.right > vr.left && br.left < vr.right) {
-        return { ch: this.ch, b: Number(b.dataset.b), o: 0, f };
+        return { ch: this.ch, b: Number(b.dataset.b), o: 0, f, ld: this.lead };
       }
     }
     return { ch: this.ch, b: 0, o: 0, f };
@@ -386,7 +446,7 @@ export class Reader {
       this.viewport.scrollTop = p === Infinity ? max : 0;
       return this._changed();
     }
-    p = clamp(p, 0, this.pages - 1);
+    p = clamp(p, this.minPage, this.pages - 1);
     this._finishFx();
     const from = this.page;
     const want = animate && from !== p ? this.s.animation : 'none';
@@ -497,7 +557,7 @@ export class Reader {
     const sr = this.stage.getBoundingClientRect();
     const vr = this.viewport.getBoundingClientRect();
     return [
-      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1, this.hl?.ver || 0,
+      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1, this.hl?.ver || 0, this.lead, this.tailEl ? 1 : 0,
       Math.round((vr.left - sr.left) * 100), Math.round((vr.top - sr.top) * 100), Math.round(sr.width * 100), Math.round(sr.height * 100),
     ].join('|');
   }
@@ -837,7 +897,7 @@ export class Reader {
       }
       return this.ch > 0 ? this.showChapter(this.ch - 1, { atEnd: true }) : this.cb.toast('Начало книги');
     }
-    if (this.page > 0) return this.goPage(this.page - 1);
+    if (this.page > this.minPage) return this.goPage(this.page - 1);
     if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true, flip: 'prev' });
     this.cb.toast('Начало книги');
   }
@@ -850,7 +910,7 @@ export class Reader {
       return;
     }
     const target = this.page + n;
-    if (target >= 0 && target < this.pages) return this.goPage(target);
+    if (target >= this.minPage && target < this.pages) return this.goPage(target);
     if (n > 0) return this.nextChapter();
     if (this.ch > 0) return this.showChapter(this.ch - 1, { atEnd: true, flip: 'prev' });
     return this.goPage(0);
@@ -858,7 +918,9 @@ export class Reader {
 
   async nextChapter() {
     if (this.ch < this.book.chapters.length - 1) {
-      await this.showChapter(this.ch + 1, { flip: 'next' });
+      // на последнем развороте в правой колонке уже видно начало следующей главы — продолжаем с неё
+      const lead = this.tailEl && this.page === this.pages - 1 ? 1 : 0;
+      await this.showChapter(this.ch + 1, { flip: 'next', lead });
       return true;
     }
     this.cb.toast('Конец книги');
@@ -867,7 +929,7 @@ export class Reader {
 
   async skipChapter(dir) {
     if (dir > 0) return this.nextChapter();
-    const atStart = this.s.mode === 'scroll' ? this.viewport.scrollTop < 4 : this.page === 0;
+    const atStart = this.s.mode === 'scroll' ? this.viewport.scrollTop < 4 : this.page <= this.minPage;
     if (!atStart) return this.goPage(0);
     if (this.ch > 0) return this.showChapter(this.ch - 1, { flip: 'prev' });
   }

@@ -123,7 +123,9 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
   const backBtn = el('button', { class: 'icon-btn back', 'aria-label': 'Назад', hidden: true }, iconEl('i-back'));
   const titleEl = el('h2', { text: title });
   const head = el('div', { class: 'sheet-head' }, back ? backBtn : null, titleEl);
-  const root = el('aside', { class: 'panel ' + side, role: 'dialog', 'aria-label': title }, head, body);
+  // «side» — логическая роль (содержание / настройки); с включённым обменом панели выезжают с противоположных сторон
+  const shown = document.documentElement.dataset.swap === '1' ? (side === 'left' ? 'right' : 'left') : side;
+  const root = el('aside', { class: 'panel ' + shown, role: 'dialog', 'aria-label': title }, head, body);
   if (peek) {
     // «глазик»: пока держите палец, панель почти прозрачна — видно, как выглядит страница
     const eye = el('button', { class: 'icon-btn', 'aria-label': 'Подержать: посмотреть страницу сквозь панель' }, iconEl('i-eye'));
@@ -191,6 +193,7 @@ const eff = () => cfg.effective();
 function applyAll() {
   const S = eff();
   document.documentElement.dataset.theme = S.uiTheme === 'auto' ? '' : S.uiTheme;
+  document.documentElement.dataset.swap = S.swapPanels ? '1' : '0';
   if (!readerEl.hidden) applyBrightness(S.brightness);
   if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = S.colorBg;
   reader.setSettings(S);

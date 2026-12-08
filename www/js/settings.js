@@ -101,6 +101,7 @@ export const GLOBAL_DEFAULTS = {
   animation: 'flip',
   uiTheme: 'auto',
   keepAwake: false,
+  swapPanels: false,
   profileCount: 4,
   cycle: [true, true, false, false, false, false],
   autoFull: false,
@@ -254,6 +255,7 @@ export const PAGES = [
     items: [
       SEL('uiTheme', 'Оформление приложения', [['auto', 'Как в системе'], ['light', 'Светлое'], ['dark', 'Тёмное']]),
       SW('keepAwake', 'Не гасить экран при чтении'),
+      SW('swapPanels', 'Поменять местами «Содержание» и «Настройки» (слева/справа)'),
       SW('autoFull', 'Полный экран при открытии книги'),
     ],
   },
