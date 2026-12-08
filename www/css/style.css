@@ -130,7 +130,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
   width: var(--w, 100%); height: var(--h, 100%);
   column-width: var(--cw, var(--w, 100%)); column-gap: var(--gap, 40px); column-fill: auto;
   will-change: transform;
-  position: relative; top: calc(-1 * var(--hl, 0px));
 }
 #reader[data-mode="scroll"] .book { padding-bottom: 40vh; }
 
@@ -521,11 +520,6 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 .book > :first-child > :first-child,
 .book > :first-child > :first-child > :first-child { margin-top: 0; }
 
-/* заголовок первым на странице: его полуинтервал отличается от текста, выравниваем верх по сдвигу */
-.book > :is(h1,h2,h3,h4,h5,h6):first-child,
-.book > :first-child > :is(h1,h2,h3,h4,h5,h6):first-child,
-.book > :first-child > :first-child > :is(h1,h2,h3,h4,h5,h6):first-child { margin-top: calc(var(--hl, 0px) - var(--hlt, 0px)); }
-
 /* ============================ Выделение маркером ============================ */
 .hl-layer { position: absolute; pointer-events: none; }
 /* пока идёт выделение, палец рисует мазок: системное выделение, прокрутка и жесты страницы не нужны */
@@ -590,3 +584,17 @@ input.hue::-moz-range-track { height: 14px; background: linear-gradient(to right
 
 /* номер страницы начала главы в содержании */
 .toc-pg { flex: none; margin-left: 12px; align-self: center; color: var(--ui-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+
+/* обмен «Содержание» ↔ «Настройки»: кнопки в верхней панели тоже меняются местами */
+html[data-swap="1"] #topbar #b-library { order: 0; }
+html[data-swap="1"] #topbar .bar-title { order: 1; }
+html[data-swap="1"] #topbar #b-settings { order: 2; }
+html[data-swap="1"] #topbar #b-bookmarks { order: 3; }
+html[data-swap="1"] #topbar #b-search { order: 4; }
+html[data-swap="1"] #topbar #b-toc { order: 5; }
+
+/* глава продолжается с пустой колонки: «хвост» — начало следующей главы в конце этой, «lead» — занятая первая колонка в следующей */
+.book > .tail { break-before: column; }
+.book > .lead { height: var(--h, 100%); break-after: column; margin: 0; padding: 0; }
+.book > .tail > :first-child, .book > .tail > :first-child > :first-child, .book > .tail > :first-child > :first-child > :first-child,
+.book > .lead + *, .book > .lead + * > :first-child, .book > .lead + * > :first-child > :first-child { margin-top: 0; }
