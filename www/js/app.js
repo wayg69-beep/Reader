@@ -1049,7 +1049,8 @@ function openLeft(tab = 'toc') {
     }
   };
   const renderHl = () => {
-    const items = [...reader.hl.items].sort((a, b) => a.ch - b.ch || a.s.b - b.s.b || a.s.o - b.s.o);
+    // по порядку в книге: глава, блок, место в блоке — а не по времени создания
+    const items = [...reader.hl.items].sort((a, b) => (+a.ch || 0) - (+b.ch || 0) || (+a.s.b || 0) - (+b.s.b || 0) || (+a.s.o || 0) - (+b.s.o || 0) || (+a.e.b || 0) - (+b.e.b || 0) || (+a.e.o || 0) - (+b.e.o || 0));
     if (!items.length) {
       list.append(el('div', { class: 'empty-note', text: 'Выделений пока нет' }));
       return;
@@ -1062,6 +1063,11 @@ function openLeft(tab = 'toc') {
         el('div', { class: 'main' },
           el('div', { class: 'l1', text: it.text || '(без текста)' }),
           el('div', { class: 'l2', text: `${it.title || ''} · ${pct(it.percent || 0)} · ${where}` })),
+        el('button', { class: 'icon-btn', 'aria-label': 'Изменить выделение', onclick: async (e) => {
+          e.stopPropagation();
+          await go({ ch: it.ch, b: it.s.b, o: it.s.o });
+          openHl(it.id);
+        } }, iconEl('i-edit')),
         el('button', { class: 'icon-btn', 'aria-label': 'Удалить выделение', onclick: (e) => {
           e.stopPropagation();
           reader.hl.remove(it.id);
@@ -1178,8 +1184,16 @@ function syncHlUi() {
   $('#hl-erase').setAttribute('aria-pressed', String(reader.hl.tool === 'erase'));
 }
 
-function openHl() {
+function openHl(editId = null) {
   if (!state.rec || !reader.book || hl.on) return;
+  // правка существующего: берём его вид, а сохранённый «обычный» вид маркера не трогаем
+  hl.prev = null;
+  if (editId) {
+    const it = reader.hl.items.find((x) => x.id === editId);
+    if (!it) return;
+    hl.prev = { ...hlStyle };
+    Object.assign(hlStyle, { color: it.color, alpha: it.alpha, mode: it.mode });
+  }
   closeFind();
   panels.left?.close();
   panels.right?.close();
@@ -1199,7 +1213,7 @@ function openHl() {
       },
     }),
   );
-  reader.hl.startSelecting(hlStyle, syncHlUi);
+  reader.hl.startSelecting(hlStyle, syncHlUi, editId);
   syncHlUi();
   if (!hl.layer) {
     hl.layer = true;
@@ -1219,6 +1233,8 @@ function finishHl(save) {
     ({ added, changed } = reader.hl.commit());
     if (changed) library.save(state.rec).catch(() => {});
   } else reader.hl.cancel();
+  if (hl.prev) Object.assign(hlStyle, hl.prev);
+  hl.prev = null;
   prefs.set('hl', hlStyle);
   readerEl.classList.remove('hlmode', 'hl-hidden');
   $('#hlbar').hidden = true;
@@ -1233,7 +1249,7 @@ function finishHl(save) {
   if (save) toast(added ? (added > 1 ? 'Выделения сохранены' : 'Выделение сохранено') : changed ? 'Изменения сохранены' : 'Ничего не изменено');
 }
 
-$('#b-hl').addEventListener('click', openHl);
+$('#b-hl').addEventListener('click', () => openHl());
 $('#hl-done').addEventListener('click', () => finishHl(true));
 $('#hl-cancel').addEventListener('click', () => finishHl(false));
 $('#hl-undo').addEventListener('click', () => reader.hl.undo());

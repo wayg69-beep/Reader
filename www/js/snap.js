@@ -164,7 +164,7 @@ function decoOf(el, flow, cs0) {
 // Где движок на самом деле рисует подчёркивание: зависит от шрифта (его собственная «позиция подчёркивания») и от
 // text-underline-offset. Формулой не угадать — рисуем пробную строку с подчёркиванием и смотрим, на какой строке пикселей оно лежит.
 const ulCache = new Map();
-function ulMetrics(st, dpr, onReady) {
+export function ulMetrics(st, dpr, onReady) {
   const key = [st.font, st.ls, st.uth, st.uoff, dpr].join('|');
   const hit = ulCache.get(key);
   if (hit !== undefined) return hit && hit.v ? hit.v : null;
@@ -172,13 +172,14 @@ function ulMetrics(st, dpr, onReady) {
   ulCache.set(key, ent);
   try {
     const sample = 'ММММ ММММ';
-    const asc = domAscent(st.font, st.ls, 'normal', sample);
-    if (asc == null) return null;
     const w = 300;
-    const h = 100;
-    const css = `font:${st.font};letter-spacing:${st.ls};line-height:normal;white-space:pre;position:absolute;left:10px;top:10px;color:#000;margin:0;text-decoration:underline;text-decoration-thickness:${st.uth || 'auto'};text-underline-offset:${st.uoff || 'auto'}`;
+    const h = 140;
+    const base = `font:${st.font};letter-spacing:${st.ls};line-height:normal;white-space:pre;position:absolute;left:10px;color:#000;margin:0`;
+    const deco = `text-decoration:underline;text-decoration-thickness:${st.uth || 'auto'};text-underline-offset:${st.uoff || 'auto'}`;
     const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="${esc(css)}">${sample}</div></foreignObject></svg>`;
+    // два одинаковых текста: без подчёркивания (по нему находим базовую линию — низ плоских «М») и с подчёркиванием
+    const div = (top, extra) => `<div xmlns="http://www.w3.org/1999/xhtml" style="${esc(`${base};top:${top}px;${extra}`)}">${sample}</div>`;
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}">${div(10, '')}${div(80, deco)}</foreignObject></svg>`;
     const img = new Image();
     img.onload = () => {
       try {
@@ -190,25 +191,35 @@ function ulMetrics(st, dpr, onReady) {
         const cx = cv.getContext('2d', { willReadFrequently: true });
         cx.drawImage(img, 0, 0, W, H);
         const d = cx.getImageData(0, 0, W, H).data;
-        // ширина текста: самая широкая строка с чернилами
         const cov = new Float64Array(H);
-        let widest = 0;
         for (let y = 0; y < H; y++) {
           let n = 0;
           for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 128) n++;
           cov[y] = n;
-          if (n > widest) widest = n;
         }
-        const base = Math.round((10 + asc) * dpr);
-        // подчёркивание — строки ниже базовой линии, где закрашена почти вся ширина строки
+        const half = Math.round(70 * dpr);
+        // базовая линия первого текста: последняя строка пикселей с чернилами в его области
+        let lastInk = -1;
+        let xmin = W;
+        let xmax = -1;
+        for (let y = 0; y < half; y++) {
+          if (cov[y] > 0) lastInk = y;
+          for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 128) { if (x < xmin) xmin = x; if (x > xmax) xmax = x; }
+        }
+        if (lastInk < 0 || xmax < xmin) return;
+        const widest = xmax - xmin + 1; // ширина текста: подчёркивание закрашивает её почти целиком, буквы — нет
+        const baseRow = lastInk + 1; // первая строка ниже букв
+        // второй текст стоит на 70px ниже: его базовая линия — baseRow + 70*dpr; подчёркивание — строки с почти полной шириной
+        const shift = Math.round(70 * dpr);
         const rows = [];
-        for (let y = base - 1; y < H; y++) if (cov[y] >= widest * 0.9) rows.push(y);
-        if (rows.length) {
-          let n = 1;
-          while (rows[n] === rows[0] + n) n++;
-          ent.v = { off: (rows[0] - base) / dpr, th: n / dpr };
-          onReady?.();
-        }
+        for (let y = half + baseRow - 1; y < H; y++) if (cov[y] >= widest * 0.9) rows.push(y);
+        const second = baseRow + shift;
+        const first = rows.find((y) => y >= second - 2);
+        if (first == null) return;
+        let n = 1;
+        while (rows.includes(first + n)) n++;
+        ent.v = { off: (first - second) / dpr, th: n / dpr };
+        onReady?.();
       } catch { /* останется формула */ }
     };
     img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);

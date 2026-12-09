@@ -383,13 +383,24 @@ export class Highlighter {
   }
 
   // ------------------------------------------------------------- сеанс выделения --
-  startSelecting(style, onDrafts) {
+  startSelecting(style, onDrafts, editId = null) {
     this.style = { ...style };
     this.drafts = [];
+    this._editId = editId;
+    this._dirty = false;
     this.tool = 'draw';
     this.stack = [];
     this.start = this.snap();
     this._startIds = new Set(this.items.map((i) => i.id));
+    // правка существующего выделения: оно становится «черновиком» — его можно перекрасить, дорисовать, стереть кусок
+    if (editId) {
+      const i = this.items.findIndex((x) => x.id === editId);
+      if (i >= 0) {
+        this.drafts.push(...this.items.splice(i, 1));
+        this.geo.delete(editId);
+        this.touch();
+      }
+    }
     this.group = 'g' + uid();
     this.onDrafts = onDrafts;
     this.active = true;
@@ -407,6 +418,7 @@ export class Highlighter {
   /** Цвет, непрозрачность и положение меняются у всего, что выделено в этом сеансе, сразу. */
   setStyle(patch) {
     Object.assign(this.style, patch);
+    this._dirty = true;
     for (const d of this.drafts) Object.assign(d, { color: this.style.color, alpha: this.style.alpha, mode: this.style.mode });
     this.touch();
   }
@@ -457,9 +469,10 @@ export class Highlighter {
   /** Подтвердить: новые выделения попадают в книгу, стёртое остаётся стёртым. */
   commit() {
     this._cancelDrag();
-    const changed = this.stack.length > 0;
+    const changed = this.stack.length > 0 || !!this._editId || (this._dirty && this.drafts.length > 0);
     const ok = this.drafts.filter((d) => this._valid(d));
     for (const d of ok) this.items.push(d);
+    this._coalesce(ok);
     // у новых мазков и у кусков, оставшихся после стирания, пересчитываем выдержку для списка
     const ch = this.reader.ch;
     for (const it of this.items) if (it.ch === ch && (!this._startIds.has(it.id) || ok.includes(it))) this._meta(it);
@@ -468,6 +481,47 @@ export class Highlighter {
     this.stopSelecting();
     this.touch();
     return { added: ok.length, changed };
+  }
+
+  /**
+   * Склеивает выделения одного вида (цвет, прозрачность, положение), которые перекрываются или стоят вплотную:
+   * в списке остаётся одно итоговое выделение, а не мазок за мазком. Работает с текущей главой.
+   */
+  _coalesce(touched = []) {
+    const ch = this.reader.ch;
+    const blocks = this.reader.blocks;
+    const mine = this.items.filter((i) => i.ch === ch && this._valid(i)).sort((a, b) => cmp(a.s, b.s) || cmp(a.e, b.e));
+    const rest = this.items.filter((i) => !(i.ch === ch && this._valid(i)));
+    const blank = (a, b) => {
+      if (cmp(b.s, a.e) <= 0) return true;
+      const tx = (n) => blocks[n]?.textContent || '';
+      if (a.e.b === b.s.b) return tx(a.e.b).slice(a.e.o, b.s.o).trim() === '';
+      if (b.s.b === a.e.b + 1) return !tx(a.e.b).slice(a.e.o).trim() && !tx(b.s.b).slice(0, b.s.o).trim();
+      return false;
+    };
+    const last = new Map();
+    const out = [];
+    const merged = new Set();
+    for (const it of mine) {
+      const key = `${it.color}|${it.alpha}|${it.mode}`;
+      const prev = last.get(key);
+      if (prev && blank(prev, it)) {
+        if (cmp(it.e, prev.e) > 0) {
+          prev.e = { ...it.e };
+          prev.cutR = it.cutR;
+        }
+        merged.add(prev);
+        continue;
+      }
+      out.push(it);
+      last.set(key, it);
+    }
+    this.items.splice(0, this.items.length, ...rest, ...out);
+    for (const it of merged) {
+      this.geo.delete(it.id);
+      this._meta(it);
+    }
+    return merged.size;
   }
 
   /** Вычитает диапазон [a, b) из выделений текущей главы; уцелевшие куски получают устойчивые id и вид концов. */
