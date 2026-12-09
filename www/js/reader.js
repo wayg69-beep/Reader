@@ -86,6 +86,7 @@ export class Reader {
     const e = texLoad(s.texture, s.texMode);
     if (!e.ok) e.cbs.push(() => {
       this._applyTexture();
+    if (this._hlReal !== s.hlReal) { this._hlReal = s.hlReal; this.hl?.touch?.(); }
       this._styleVer = (this._styleVer || 0) + 1;
       this._dropPre();
       this._snaps?.clear();

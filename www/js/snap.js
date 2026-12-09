@@ -557,7 +557,7 @@ export function snapPage(reader, page, dpr) {
     ctx.beginPath();
     ctx.rect(vr.left - sr.left - HL_PAD, vr.top - sr.top - HL_PAD, pw + 2 * HL_PAD, H + 2 * HL_PAD);
     ctx.clip();
-    hl.drawInto(ctx, mode, hlDx, hlDy, SW, SH);
+    hl.drawInto(ctx, mode, hlDx, hlDy, SW, SH, undefined, true);
     ctx.restore();
   };
   drawHl('under');

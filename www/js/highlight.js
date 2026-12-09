@@ -150,6 +150,119 @@ function addBand(path, x0, x1, y0, y1, seed, first, last, cutL = false, cutR = f
   roundedPoly(path, pts, rad);
 }
 
+// ------------------------------------------------------------ «живая» краска маркера --
+let GRAIN = null;
+function grainTile() {
+  if (GRAIN) return GRAIN;
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const x = c.getContext('2d');
+  const d = x.createImageData(256, 256);
+  const r = rng(0x51ed270b);
+  for (let i = 0; i < d.data.length; i += 4) {
+    const v = r();
+    d.data[i + 3] = Math.round(v * v * 255); // больше слабых точек, редкие плотные
+  }
+  x.putImageData(d, 0, 0);
+  return (GRAIN = c);
+}
+
+/** '#rgb' / '#rrggbb' / 'rgb(...)' → [r,g,b] или null. */
+function rgbOf(c) {
+  let m = /^#([0-9a-f]{3})$/i.exec(c);
+  if (m) return [...m[1]].map((h) => parseInt(h + h, 16));
+  m = /^#([0-9a-f]{6})/i.exec(c);
+  if (m) return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+  m = /(\d+)[^\d]+(\d+)[^\d]+(\d+)/.exec(c || '');
+  return m ? [+m[1], +m[2], +m[3]] : null;
+}
+
+/**
+ * Поверх залитой формы (обрезаем по ней же, форма не меняется): пигмент собирается по краям и в начале/конце мазка,
+ * вдоль мазка идут светлые и тёмные прожилки, плотность плывёт пятнами, плюс мелкое зерно бумаги.
+ * Всё считается от семян полос — живая страница и снимок для листания рисуют одинаково.
+ */
+function markerFx(ctx, g, a, real, dx, dy) {
+  const rgb = rgbOf(g.color);
+  const col = (al) => (rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${al})` : g.color);
+  ctx.save();
+  ctx.clip(g.path);
+  // 1. плотная кромка
+  ctx.globalAlpha = clamp(a * 0.6 * real, 0, 1);
+  ctx.strokeStyle = g.color;
+  ctx.lineJoin = 'round';
+  ctx.lineWidth = 2.4;
+  ctx.stroke(g.path);
+  ctx.globalAlpha = 1;
+  for (const b of g.bands) {
+    const r = rng(b.seed);
+    const h = Math.max(4, b.y1 - b.y0);
+    const w = Math.max(2, b.x1 - b.x0);
+    // 2. сгущение краски у начала и конца мазка
+    if (rgb) {
+      const ew = Math.min(w * 0.45, h * (0.7 + r() * 0.7));
+      for (const left of [true, false]) {
+        const k = clamp(a * real * (0.55 + r() * 0.5), 0, 1);
+        const xa = left ? b.x0 - h * 0.3 : b.x1 + h * 0.3;
+        const xb = left ? b.x0 + ew : b.x1 - ew;
+        const gr = ctx.createLinearGradient(xa, 0, xb, 0);
+        gr.addColorStop(0, col(k));
+        gr.addColorStop(0.35, col(k * 0.55));
+        gr.addColorStop(1, col(0));
+        ctx.fillStyle = gr;
+        ctx.fillRect(Math.min(xa, xb), b.y0 - 3, Math.abs(xb - xa), h + 6);
+      }
+    }
+    // 3. пятна плотности: тёмные дополняют цвет, светлые «выедают» его
+    const nb = clamp(Math.round(w / (h * 1.8)), 1, 14);
+    for (let i = 0; i < nb; i++) {
+      const cx = b.x0 + w * r();
+      const cy = b.y0 + h * (0.3 + 0.4 * r());
+      const rx = h * (0.9 + r() * 1.6);
+      const ry = h * (0.55 + r() * 0.45);
+      const dark = r() < 0.5;
+      const k = (0.25 + r() * 0.3) * real;
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.scale(rx, ry);
+      const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      if (dark && rgb) { gr.addColorStop(0, col(clamp(a * k, 0, 1))); gr.addColorStop(1, col(0)); ctx.globalCompositeOperation = 'source-over'; }
+      else { gr.addColorStop(0, `rgba(0,0,0,${k * 0.8})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.globalCompositeOperation = 'destination-out'; }
+      ctx.fillStyle = gr;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
+    // 4. прожилки вдоль хода маркера
+    const ns = clamp(Math.round(h / 2.8), 3, 9);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < ns; i++) {
+      const y = b.y0 + h * (0.1 + 0.8 * r());
+      const xs = b.x0 + w * r() * 0.35;
+      const xe = b.x1 - w * r() * 0.35;
+      const dark = r() < 0.5;
+      ctx.lineWidth = 0.5 + r() * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(xs, y);
+      ctx.lineTo(xe, y + (r() - 0.5) * 1.2);
+      if (dark) { ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = g.color; ctx.globalAlpha = clamp(a * 0.4 * real, 0, 1); }
+      else { ctx.globalCompositeOperation = 'destination-out'; ctx.strokeStyle = '#000'; ctx.globalAlpha = 0.26 * real; }
+      ctx.stroke();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+    ctx.globalAlpha = 1;
+  }
+  // 5. зерно бумаги, привязанное к координатам потока (одинаково в живой странице и в снимке)
+  const pat = ctx.createPattern(grainTile(), 'repeat');
+  if (pat) {
+    pat.setTransform(new DOMMatrix().translate(((dx % 128) + 128) % 128, ((dy % 128) + 128) % 128).scale(0.5));
+    ctx.globalCompositeOperation = 'destination-out';
+    ctx.globalAlpha = 0.34 * real;
+    ctx.fillStyle = pat;
+    ctx.fillRect(-1e4, -1e4, 2e4, 2e4);
+  }
+  ctx.restore();
+}
+
 // -------------------------------------------------------------------- текст → точки --
 /** Текстовый узел и смещение в нём для смещения внутри блока. isEnd — граница конца (на стыке узлов берём конец левого). */
 function pointAt(block, offset, isEnd) {
@@ -308,7 +421,23 @@ export class Highlighter {
    * Выделения одного сеанса (общий g) и одного цвета сливаются в один контур, поэтому где мазки перекрываются,
    * непрозрачность не удваивается.
    */
-  drawInto(ctx, mode, dx, dy, W, H, list = this._forChapter()) {
+  drawInto(ctx, mode, dx, dy, W, H, list = this._forChapter(), opaque = false) {
+    if (opaque) {
+      if (!list.some((it) => it.mode === mode)) return;
+      // холст снимка непрозрачный: «выедающие» слои (светлые прожилки, зерно) стёрли бы фон, поэтому рисуем на прозрачном и накладываем
+      const t = ctx.getTransform();
+      const tmp = document.createElement('canvas');
+      tmp.width = ctx.canvas.width;
+      tmp.height = ctx.canvas.height;
+      const tc = tmp.getContext('2d');
+      tc.setTransform(t);
+      this.drawInto(tc, mode, dx, dy, W, H, list, false);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(tmp, 0, 0);
+      ctx.restore();
+      return;
+    }
     const groups = new Map();
     for (const it of list) {
       if (it.mode !== mode) continue;
@@ -316,7 +445,7 @@ export class Highlighter {
       if (!lines.length) continue;
       const key = `${it.g}|${it.color}|${it.alpha}`;
       let grp = groups.get(key);
-      if (!grp) groups.set(key, (grp = { path: new Path2D(), color: it.color, alpha: it.alpha, n: 0 }));
+      if (!grp) groups.set(key, (grp = { path: new Path2D(), color: it.color, alpha: it.alpha, n: 0, bands: [] }));
       lines.forEach((l, i) => {
         const x0 = l.x0 + dx;
         const x1 = l.x1 + dx;
@@ -325,15 +454,19 @@ export class Highlighter {
         if (x1 < -40 || x0 > W + 40 || y1 < -40 || y0 > H + 40) return;
         addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1, i === 0 && !!it.cutL, i === lines.length - 1 && !!it.cutR, it.sl ?? null, it.sr ?? null);
         grp.n++;
+        grp.bands.push({ x0, x1, y0, y1, seed: (it.seed ^ Math.imul(i + 1, 0x7f4a7c15)) >>> 0 });
       });
     }
     if (!groups.size) return;
+    const real = clamp((this.reader.s?.hlReal ?? 60) / 100, 0, 1);
     ctx.save();
     for (const g of groups.values()) {
       if (!g.n) continue;
-      ctx.globalAlpha = clamp(g.alpha / 100, 0, 1);
+      const a = clamp(g.alpha / 100, 0, 1);
+      ctx.globalAlpha = real ? a * (1 - 0.22 * real) : a;
       ctx.fillStyle = g.color;
       ctx.fill(g.path);
+      if (real) markerFx(ctx, g, a, real, dx, dy);
     }
     ctx.restore();
   }
