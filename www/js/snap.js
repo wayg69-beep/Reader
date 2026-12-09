@@ -289,6 +289,30 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
   return null;
 }
 
+const TEX = new Map();
+function texFill(ctx, reader, sr, SW, SH) {
+  const st = reader.s;
+  if (!st || !st.texture || st.texture === 'none') return;
+  let e = TEX.get(st.texture);
+  if (!e) {
+    const img = new Image();
+    e = { img, ok: false };
+    img.onload = () => { e.ok = true; reader._blockReady?.(); };
+    img.src = `textures/${st.texture}.jpg`;
+    TEX.set(st.texture, e);
+  }
+  if (!e.ok) return;
+  const rr = reader.root.getBoundingClientRect();
+  const sz = 256 * (st.texScale || 100) / 100;
+  const pat = ctx.createPattern(e.img, 'repeat');
+  pat.setTransform(new DOMMatrix().translate(rr.left - sr.left, rr.top - sr.top).scale(sz / e.img.width));
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, Math.min(100, st.texAlpha ?? 100)) / 100;
+  ctx.fillStyle = pat;
+  ctx.fillRect(0, 0, SW, SH);
+  ctx.restore();
+}
+
 export function snapPage(reader, page, dpr) {
   const { flow, pw, H, step } = reader;
   // снимок всего экрана читалки: поля, текст и строка статуса — как «страница» в AlReader
@@ -303,6 +327,7 @@ export function snapPage(reader, page, dpr) {
   ctx.scale(dpr, dpr);
   ctx.fillStyle = getComputedStyle(reader.root).backgroundColor || '#fff';
   ctx.fillRect(0, 0, SW, SH);
+  texFill(ctx, reader, sr, SW, SH);
   ctx.textBaseline = 'alphabetic';
 
   const fr = flow.getBoundingClientRect();

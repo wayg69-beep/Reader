@@ -82,8 +82,12 @@ function roundedPoly(path, P, R) {
  * Добавляет в path один мазок на одну строку. first/last — начало и конец всего выделения: там мазок
  * выходит за буквы сильнее и края «рваней»; на переносах строк края спокойнее.
  */
-function addBand(path, x0, x1, y0, y1, seed, first, last, cutL = false, cutR = false) {
+function addBand(path, x0, x1, y0, y1, seed, first, last, cutL = false, cutR = false, sl = null, sr = null) {
   const rnd = rng(seed);
+  // у новых выделений форма левого и правого конца задаётся своими семенами: при склейке соседних мазков
+  // концы остаются такими же, какими их видел человек, пока рисовал
+  const rL = sl == null ? rnd : rng(sl);
+  const rR = sr == null ? rnd : rng(sr);
   const h = Math.max(4, y1 - y0);
   const w = Math.max(2, x1 - x0);
   const jy = () => (rnd() - 0.5) * h * 0.12;
@@ -93,14 +97,14 @@ function addBand(path, x0, x1, y0, y1, seed, first, last, cutL = false, cutR = f
   const bl = y1 + h * 0.01 + jy();
   const br = y1 + h * 0.01 + jy();
   // cutL/cutR — край получился от ластика: рваный, но не заходит на стёртое слово
-  const xl = cutL ? x0 : x0 - (first ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
-  const xr = cutR ? x1 : x1 + (last ? h * (0.03 + rnd() * 0.3) : h * rnd() * 0.16);
-  const li = (rnd() * L_ENDS.length) | 0;
-  const ri = (rnd() * R_ENDS.length) | 0;
-  const lf = rnd() < 0.5;
-  const rf = rnd() < 0.5;
-  const la = (first ? 1.15 : 0.8) * (0.8 + rnd() * 0.7);
-  const ra = (last ? 1.15 : 0.8) * (0.8 + rnd() * 0.7);
+  const xl = cutL ? x0 : x0 - (first ? h * (0.03 + rL() * 0.3) : h * rnd() * 0.16);
+  const xr = cutR ? x1 : x1 + (last ? h * (0.03 + rR() * 0.3) : h * rnd() * 0.16);
+  const li = (rL() * L_ENDS.length) | 0;
+  const ri = (rR() * R_ENDS.length) | 0;
+  const lf = rL() < 0.5;
+  const rf = rR() < 0.5;
+  const la = (first ? 1.15 : 0.8) * (0.8 + rL() * 0.7);
+  const ra = (last ? 1.15 : 0.8) * (0.8 + rR() * 0.7);
   const maxIn = w * 0.3; // срез внутрь не глубже трети мазка, даже у короткого слова
   const prof = (def, flip) => {
     const p = def.map(([t, d]) => [flip ? 1 - t : t, d]);
@@ -227,9 +231,22 @@ export class Highlighter {
     return this._forChapter().length > 0;
   }
 
+  /** Главы, текст которых сейчас в потоке: текущая и (в последнем развороте) начало следующей — «хвост». */
+  _chs() {
+    const r = this.reader;
+    return r.tailEl ? [r.ch, r.ch + 1] : [r.ch];
+  }
+
+  _blocksOf(ch) {
+    const r = this.reader;
+    if (ch === r.ch) return r.blocks;
+    if (r.tailEl && ch === r.ch + 1) return r.tailBlocks;
+    return null;
+  }
+
   _forChapter() {
-    const ch = this.reader.ch;
-    return [...this.items.filter((i) => i.ch === ch), ...this.drafts.filter((i) => i.ch === ch && i.s && i.e)];
+    const chs = this._chs();
+    return [...this.items.filter((i) => chs.includes(i.ch)), ...this.drafts.filter((i) => chs.includes(i.ch) && i.s && i.e)];
   }
 
   // -------------------------------------------------------------- перерисовка --
@@ -306,7 +323,7 @@ export class Highlighter {
         const y0 = l.y0 + dy;
         const y1 = l.y1 + dy;
         if (x1 < -40 || x0 > W + 40 || y1 < -40 || y0 > H + 40) return;
-        addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1, i === 0 && !!it.cutL, i === lines.length - 1 && !!it.cutR);
+        addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1, i === 0 && !!it.cutL, i === lines.length - 1 && !!it.cutR, it.sl ?? null, it.sr ?? null);
         grp.n++;
       });
     }
@@ -331,8 +348,9 @@ export class Highlighter {
   /** Строки выделения: сплошные полосы без промежутков между словами и между соседними кусками текста (<em>, <a>…). */
   _lines(it) {
     const r = this.reader;
-    const bs = r.blocks[it.s?.b];
-    const be = r.blocks[it.e?.b];
+    const blocks = this._blocksOf(it.ch) || [];
+    const bs = blocks[it.s?.b];
+    const be = blocks[it.e?.b];
     if (!bs || !be) return [];
     const a = pointAt(bs, it.s.o, false);
     const b = pointAt(be, it.e.o, true);
@@ -472,10 +490,12 @@ export class Highlighter {
     const changed = this.stack.length > 0 || !!this._editId || (this._dirty && this.drafts.length > 0);
     const ok = this.drafts.filter((d) => this._valid(d));
     for (const d of ok) this.items.push(d);
-    this._coalesce(ok);
+    this.drafts = [];
+    this._coalesce(); // обычно уже склеено во время рисования; здесь — страховка
     // у новых мазков и у кусков, оставшихся после стирания, пересчитываем выдержку для списка
-    const ch = this.reader.ch;
-    for (const it of this.items) if (it.ch === ch && (!this._startIds.has(it.id) || ok.includes(it))) this._meta(it);
+    const chs = this._chs();
+    for (const it of this.items) if (chs.includes(it.ch) && (!this._startIds.has(it.id) || ok.includes(it) || it._m)) this._meta(it);
+    for (const it of this.items) delete it._m;
     this.drafts = [];
     this.stack = [];
     this.stopSelecting();
@@ -485,48 +505,57 @@ export class Highlighter {
 
   /**
    * Склеивает выделения одного вида (цвет, прозрачность, положение), которые перекрываются или стоят вплотную:
-   * в списке остаётся одно итоговое выделение, а не мазок за мазком. Работает с текущей главой.
+   * получается одно итоговое выделение, а не мазок за мазком. Делается сразу после мазка, а не по «готово», поэтому
+   * форма краёв не меняется при сохранении: левый конец берётся у первого мазка, правый — у последнего, вместе с их формой.
+   * Если среди склеиваемых есть черновик, итог остаётся черновиком (его можно перекрасить, пока не нажата «готово»).
    */
-  _coalesce(touched = []) {
-    const ch = this.reader.ch;
-    const blocks = this.reader.blocks;
-    const mine = this.items.filter((i) => i.ch === ch && this._valid(i)).sort((a, b) => cmp(a.s, b.s) || cmp(a.e, b.e));
-    const rest = this.items.filter((i) => !(i.ch === ch && this._valid(i)));
-    const blank = (a, b) => {
-      if (cmp(b.s, a.e) <= 0) return true;
-      const tx = (n) => blocks[n]?.textContent || '';
-      if (a.e.b === b.s.b) return tx(a.e.b).slice(a.e.o, b.s.o).trim() === '';
-      if (b.s.b === a.e.b + 1) return !tx(a.e.b).slice(a.e.o).trim() && !tx(b.s.b).slice(0, b.s.o).trim();
-      return false;
-    };
-    const last = new Map();
-    const out = [];
-    const merged = new Set();
-    for (const it of mine) {
-      const key = `${it.color}|${it.alpha}|${it.mode}`;
-      const prev = last.get(key);
-      if (prev && blank(prev, it)) {
-        if (cmp(it.e, prev.e) > 0) {
-          prev.e = { ...it.e };
-          prev.cutR = it.cutR;
+  _coalesce() {
+    for (const ch of this._chs()) {
+      const blocks = this._blocksOf(ch) || [];
+      const pool = [...this.items.filter((i) => i.ch === ch && this._valid(i)).map((it) => ({ it, draft: false })), ...this.drafts.filter((i) => i.ch === ch && this._valid(i)).map((it) => ({ it, draft: true }))];
+      pool.sort((x, y) => cmp(x.it.s, y.it.s) || cmp(x.it.e, y.it.e));
+      const blank = (a, b) => {
+        if (cmp(b.s, a.e) <= 0) return true;
+        const tx = (n) => blocks[n]?.textContent || '';
+        if (a.e.b === b.s.b) return tx(a.e.b).slice(a.e.o, b.s.o).trim() === '';
+        if (b.s.b === a.e.b + 1) return !tx(a.e.b).slice(a.e.o).trim() && !tx(b.s.b).slice(0, b.s.o).trim();
+        return false;
+      };
+      const last = new Map();
+      const out = [];
+      let merged = false;
+      for (const x of pool) {
+        const key = `${x.it.color}|${x.it.alpha}|${x.it.mode}`;
+        const prev = last.get(key);
+        if (prev && blank(prev.it, x.it)) {
+          if (cmp(x.it.e, prev.it.e) > 0) {
+            prev.it.e = { ...x.it.e };
+            prev.it.cutR = x.it.cutR;
+            prev.it.sr = x.it.sr ?? x.it.seed;
+          }
+          prev.it.sl ??= prev.it.seed;
+          prev.draft ||= x.draft;
+          prev.it._m = true;
+          merged = true;
+          this.geo.delete(prev.it.id);
+          continue;
         }
-        merged.add(prev);
-        continue;
+        out.push(x);
+        last.set(key, x);
       }
-      out.push(it);
-      last.set(key, it);
+      if (!merged) continue;
+      const keep = new Set(out.map((x) => x.it));
+      const gone = (i) => i.ch === ch && this._valid(i) && !keep.has(i);
+      const inItems = new Set(out.filter((x) => !x.draft).map((x) => x.it));
+      this.items.splice(0, this.items.length, ...this.items.filter((i) => !(i.ch === ch && this._valid(i))), ...inItems);
+      this.drafts = this.drafts.filter((i) => !(i.ch === ch && this._valid(i))).concat(out.filter((x) => x.draft).map((x) => x.it));
+      void gone;
     }
-    this.items.splice(0, this.items.length, ...rest, ...out);
-    for (const it of merged) {
-      this.geo.delete(it.id);
-      this._meta(it);
-    }
-    return merged.size;
+    this.touch();
   }
 
   /** Вычитает диапазон [a, b) из выделений текущей главы; уцелевшие куски получают устойчивые id и вид концов. */
-  _subtract(list, a, b) {
-    const ch = this.reader.ch;
+  _subtract(list, a, b, ch = this.reader.ch) {
     const out = [];
     let changed = false;
     for (const it of list) {
@@ -536,10 +565,10 @@ export class Highlighter {
       }
       changed = true;
       if (cmp(it.s, a) < 0) {
-        out.push({ ...it, id: `${it.id}~l${a.b}.${a.o}`, e: { ...a }, cutR: true, seed: (it.seed ^ Math.imul(a.o + 1, 0x85ebca6b)) >>> 0 });
+        out.push({ ...it, id: `${it.id}~l${a.b}.${a.o}`, e: { ...a }, cutR: true, seed: (it.seed ^ Math.imul(a.o + 1, 0x85ebca6b)) >>> 0, sl: it.sl ?? it.seed, sr: (it.seed ^ Math.imul(a.o + 3, 0x27d4eb2f)) >>> 0 });
       }
       if (cmp(it.e, b) > 0) {
-        out.push({ ...it, id: `${it.id}~r${b.b}.${b.o}`, s: { ...b }, cutL: true, seed: (it.seed ^ Math.imul(b.o + 7, 0xc2b2ae35)) >>> 0 });
+        out.push({ ...it, id: `${it.id}~r${b.b}.${b.o}`, s: { ...b }, cutL: true, seed: (it.seed ^ Math.imul(b.o + 7, 0xc2b2ae35)) >>> 0, sl: (it.seed ^ Math.imul(b.o + 5, 0x165667b1)) >>> 0, sr: it.sr ?? it.seed });
       }
     }
     return { list: out, changed };
@@ -553,8 +582,9 @@ export class Highlighter {
   _meta(it) {
     const r = this.reader;
     let text = '';
-    const a = pointAt(r.blocks[it.s.b], it.s.o, false);
-    const b = pointAt(r.blocks[it.e.b], it.e.o, true);
+    const blocks = this._blocksOf(it.ch) || r.blocks;
+    const a = pointAt(blocks[it.s.b], it.s.o, false);
+    const b = pointAt(blocks[it.e.b], it.e.o, true);
     if (a && b) {
       const rg = document.createRange();
       rg.setStart(a.node, a.off);
@@ -564,7 +594,7 @@ export class Highlighter {
     it.text = text.length > 240 ? text.slice(0, 240).trimEnd() + '…' : text;
     it.title = r.book.titleFor(it.ch);
     const len = r.book.chapters[it.ch].len;
-    const frac = r.blocks.length ? it.s.b / r.blocks.length : 0;
+    const frac = blocks.length ? it.s.b / blocks.length : 0;
     it.percent = clamp((r.cum[it.ch] + len * frac) / r.total, 0, 1);
     it.ts = Date.now();
   }
@@ -604,13 +634,15 @@ export class Highlighter {
     const d = {
       id: uid(),
       g: this.group,
-      ch: this.reader.ch,
+      ch: this.reader.ch + (c.t ? 1 : 0),
       s: null,
       e: null,
       color: this.style.color,
       alpha: this.style.alpha,
       mode: this.style.mode,
       seed: (Math.random() * 4294967296) >>> 0,
+      sl: (Math.random() * 4294967296) >>> 0,
+      sr: (Math.random() * 4294967296) >>> 0,
     };
     this.drafts.push(d);
     this.drag = { id: e.pointerId, a: c, f: c, x: e.clientX, y: e.clientY, d, raf: 0, turn: 0, dir: 0, scrolling: false };
@@ -651,7 +683,7 @@ export class Highlighter {
       if (i >= 0) this.drafts.splice(i, 1);
       this.geo.delete(draft.id);
       this.touch();
-    }
+    } else if (!d.erase) this._coalesce(); // склеиваем сразу: форма не изменится при «готово»
     this.onDrafts?.();
   }
 
@@ -668,7 +700,7 @@ export class Highlighter {
     const d = this.drag;
     if (!d) return;
     const c = this._caret(d.x, d.y);
-    if (c && (c.b !== d.f.b || c.o !== d.f.o)) {
+    if (c && !!c.t === !!d.a.t && (c.b !== d.f.b || c.o !== d.f.o)) { // мазок не переходит из главы в главу
       d.f = c;
       this._apply();
     }
@@ -682,8 +714,9 @@ export class Highlighter {
       // ластик: от состояния до начала жеста отнимаем всё, что накрыто пальцем (видно сразу; можно «вернуть», отведя палец)
       const [s, e] = cmp(A.s, F.s) <= 0 ? [A.s, F.e] : [F.s, A.e];
       const sub = cmp(s, e) < 0;
-      const r1 = sub ? this._subtract(d.base.items, s, e) : { list: d.base.items, changed: false };
-      const r2 = sub ? this._subtract(d.base.drafts, s, e) : { list: d.base.drafts, changed: false };
+      const ech = this.reader.ch + (d.a.t ? 1 : 0);
+      const r1 = sub ? this._subtract(d.base.items, s, e, ech) : { list: d.base.items, changed: false };
+      const r2 = sub ? this._subtract(d.base.drafts, s, e, ech) : { list: d.base.drafts, changed: false };
       this.items.splice(0, this.items.length, ...r1.list);
       this.drafts = r2.list;
       d.changed = r1.changed || r2.changed;
@@ -708,7 +741,7 @@ export class Highlighter {
   /** Слово под точкой (границы — по пробелам); если «прилипание» выключено или это пустое место — сама точка. */
   _word(p) {
     if (!SNAP_WORDS) return { s: p, e: p };
-    const text = this.reader.blocks[p.b]?.textContent || '';
+    const text = (this._blocksOf(this.reader.ch + (p.t ? 1 : 0)) || this.reader.blocks)[p.b]?.textContent || '';
     const n = text.length;
     const sp = (i) => /\s/.test(text[i]);
     let i = p.o;
@@ -777,7 +810,7 @@ export class Highlighter {
     }
     const block = node.parentElement?.closest('[data-b]');
     if (!block || !flow.contains(block)) return null;
-    return { b: Number(block.dataset.b), o: textOffsetIn(block, node, off) };
+    return { b: Number(block.dataset.b), o: textOffsetIn(block, node, off), t: !!block.closest('.tail') };
   }
 
   // ---------------------------------------------- листание во время выделения --

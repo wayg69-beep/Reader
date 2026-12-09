@@ -35,6 +35,7 @@ export class Reader {
     this.sblocks = []; // блоки страницы вместе с «хвостом» (началом следующей главы в пустой колонке)
     this.lead = 0; // 1 — глава начинается со второй колонки: первая занята концом предыдущей
     this.tailEl = null;
+    this.tailBlocks = [];
     this._tailHtml = null;
     this.cum = [0];
     this.total = 1;
@@ -81,6 +82,15 @@ export class Reader {
     const r = this.root.style;
     const fg = s.colorText;
     r.setProperty('--bg', s.colorBg);
+    if (s.texture && s.texture !== 'none') {
+      const a = Math.max(0, Math.min(100, s.texAlpha ?? 100));
+      const sz = 256 * (s.texScale || 100) / 100;
+      r.setProperty('background-image', `linear-gradient(color-mix(in srgb, ${s.colorBg} ${100 - a}%, transparent), color-mix(in srgb, ${s.colorBg} ${100 - a}%, transparent)), url(textures/${s.texture}.jpg)`);
+      r.setProperty('background-size', `auto, ${sz}px ${sz}px`);
+      r.setProperty('background-position', '0 0, 0 0');
+    } else {
+      r.removeProperty('background-image');
+    }
     r.setProperty('--fg', fg);
     r.setProperty('--fgc', s.textOpacity < 100 ? `color-mix(in srgb, ${fg} ${s.textOpacity}%, transparent)` : fg);
     r.setProperty('--link', s.colorLink);
@@ -341,6 +351,7 @@ export class Reader {
     this.tailEl?.remove();
     this.tailEl = null;
     this.sblocks = this.blocks;
+    this.tailBlocks = [];
   }
 
   /** Если в последнем развороте правая колонка пуста, показываем в ней начало следующей главы. */
@@ -366,7 +377,10 @@ export class Reader {
     });
     this.flow.append(t);
     this.tailEl = t;
-    this.sblocks = [...this.blocks, ...collectBlocks(t)];
+    // блоки «хвоста» нумеруются так же, как в самой следующей главе: по ним ставятся выделения на правой стороне
+    this.tailBlocks = collectBlocks(t);
+    this.tailBlocks.forEach((b, i) => (b.dataset.b = i));
+    this.sblocks = [...this.blocks, ...this.tailBlocks];
   }
 
   _paginate() {
@@ -428,7 +442,7 @@ export class Reader {
     }
     for (const range of hit ? [hit] : []) {
       const node = range.startContainer.nodeType === 3 ? range.startContainer.parentElement : range.startContainer;
-      const block = node && node.closest ? node.closest('[data-b]') : null;
+      const block = node && node.closest ? node.closest('[data-b]:not(.tail *)') : null;
       if (!block || !this.flow.contains(block)) continue;
       const pos = {
         ch: this.ch,
