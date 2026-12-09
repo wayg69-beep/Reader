@@ -598,3 +598,7 @@ html[data-swap="1"] #topbar #b-toc { order: 5; }
 .book > .lead { height: var(--h, 100%); break-after: column; margin: 0; padding: 0; }
 .book > .tail > :first-child, .book > .tail > :first-child > :first-child, .book > .tail > :first-child > :first-child > :first-child,
 .book > .lead + *, .book > .lead + * > :first-child, .book > .lead + * > :first-child > :first-child { margin-top: 0; }
+
+.folder-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
+.folder-row .folder-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; }
+.folder-row .folder-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
