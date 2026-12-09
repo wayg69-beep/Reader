@@ -207,6 +207,27 @@ export class Reader {
     }
     this._paginate();
     this.pc.live();
+    // Глава открыта «с нуля» (содержание, поиск, закладка), а её начало лежит в правой колонке разворота, где слева —
+    // конец предыдущей: показываем именно этот разворот, то есть последний разворот предыдущей главы с «хвостом»
+    if (this.lead && this.minPage === 1 && !opts.atEnd && opts.flip !== 'next' && ch > 0 && this.s.mode !== 'scroll') {
+      let raw = 0;
+      const fr = this.flow.getBoundingClientRect();
+      const pageOf = (rc) => Math.floor((rc.left - fr.left + 1) / this.step);
+      if (opts.id) {
+        let node = null;
+        try {
+          node = this.flow.querySelector('#' + CSS.escape(opts.id));
+        } catch {
+          /* некорректный идентификатор */
+        }
+        if (node) raw = pageOf(node.getBoundingClientRect());
+      } else if (opts.pos?.b != null && this.blocks[opts.pos.b]) {
+        const blk = this.blocks[opts.pos.b];
+        const rc = [...rangeAtOffset(blk, opts.pos.o || 0).getClientRects()].find((x) => x.width + x.height > 0) || blk.getBoundingClientRect();
+        raw = pageOf(rc);
+      } else if (opts.pos?.f != null) raw = Math.round(opts.pos.f * (this.pages - 1));
+      if (raw < 1) return this.showChapter(ch - 1, { atEnd: true });
+    }
     this._curlGood = canSnap(this.flow, this.s.dropcap);
     this._paintHits();
     this.cb.chapter(ch);
@@ -369,6 +390,13 @@ export class Reader {
 
   relayout(pos) {
     if (!this.book || !this.visible) return;
+    // идёт листание: перевёрстку (после загрузки картинки, смены размера) откладываем до конца анимации,
+    // иначе она сбрасывает лист посреди движения
+    if (this._fx) {
+      this._dbg('relayout отложен');
+      return this._relayoutLater();
+    }
+    this._dbg('relayout');
     this._dropPre();
     pos = pos || this._lastPos || this.getPos();
     this._measure();
@@ -496,6 +524,7 @@ export class Reader {
       return this._changed();
     }
     p = clamp(p, this.minPage, this.pages - 1);
+    if (this._fx && p === this.page && !animate) return this._dbg('goPage на ту же страницу во время листания — пропущен');
     this._finishFx();
     const from = this.page;
     const want = animate && from !== p ? this.s.animation : 'none';
@@ -509,6 +538,59 @@ export class Reader {
     if (anim === 'fade') this.flow.animate?.([{ opacity: 0.1 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
     this.page = p;
     this._changed();
+  }
+
+  /** Диагностика листания: пометки по времени от начала движения (включается в настройках). */
+  _dbg(name) {
+    const t = this._trace;
+    if (t) return t.marks.push(`${Math.round(performance.now() - t.t0)}мс ${name}`);
+    // до начала листания (снимки страниц): запоминаем последние события, чтобы показать их в отчёте
+    if (this.s?.flipDebug) (this._early ||= []).push([performance.now(), name]);
+    if (this._early?.length > 8) this._early.shift();
+  }
+
+  _traceStart(info) {
+    if (!this.s?.flipDebug) return (this._trace = null);
+    const t = { t0: performance.now(), info, marks: [], dts: [], lt: [] };
+    for (const [at, n] of this._early || []) if (t.t0 - at < 1500) t.marks.push(`${Math.round(at - t.t0)}мс ${n}`);
+    this._early = [];
+    try {
+      t.po = new PerformanceObserver((l) => l.getEntries().forEach((e) => t.lt.push(`долгая задача ${Math.round(e.duration)}мс @${Math.round(e.startTime - t.t0)}`)));
+      t.po.observe({ entryTypes: ['longtask'] });
+    } catch {
+      /* нет longtask */
+    }
+    this._trace = t;
+    return t;
+  }
+
+  _traceEnd(reason, stack) {
+    const t = this._trace;
+    if (!t) return;
+    this._trace = null;
+    try {
+      t.po?.disconnect();
+    } catch {
+      /* ничего */
+    }
+    const dts = t.dts;
+    const worst = dts.reduce((m, v) => Math.max(m, v), 0);
+    const lines = [
+      `листание: ${t.info}`,
+      `итог: ${reason}${stack ? ' ← ' + stack : ''}`,
+      `кадров: ${dts.length}, самый долгий кадр: ${Math.round(worst)}мс, всего: ${Math.round(performance.now() - t.t0)}мс`,
+      ...t.lt.slice(0, 6),
+      ...t.marks.slice(0, 14),
+    ];
+    let box = document.getElementById('flipdbg');
+    if (!box) {
+      box = document.createElement('pre');
+      box.id = 'flipdbg';
+      box.style.cssText = 'position:fixed;left:6px;top:46px;z-index:99999;max-width:92vw;margin:0;padding:8px 10px;background:rgba(0,0,0,.82);color:#9f9;font:11px/1.35 monospace;white-space:pre-wrap;border-radius:8px;user-select:text';
+      box.addEventListener('click', () => box.remove());
+      document.body.append(box);
+    }
+    box.textContent = lines.join('\n');
   }
 
   _finishFx() {
@@ -617,6 +699,7 @@ export class Reader {
     let cv = this._snaps.get(key);
     if (cv) return cv;
     const saved = this._statusSave(page);
+    const ts = performance.now();
     try {
       cv = snapPage(this, page, Math.min(3, window.devicePixelRatio || 1));
     } catch (e) {
@@ -625,6 +708,7 @@ export class Reader {
     } finally {
       saved?.();
     }
+    this._dbg(`снимок стр.${page} за ${Math.round(performance.now() - ts)}мс`);
     this._snaps.set(key, cv);
     while (this._snaps.size > 5) this._snaps.delete(this._snaps.keys().next().value);
     return cv;
@@ -651,6 +735,7 @@ export class Reader {
   _playCurl({ A, B, fwd, final, covered }) {
     const c = this._curl;
     this._finishFx();
+    this._traceStart(`${fwd ? 'вперёд' : 'назад'}, страница ${this.page}, глава ${this.ch}, lead ${this.lead}, хвост ${this.tailEl ? 1 : 0}, итог-страница ${final}`);
     const two = this.cols === 2;
     // вперёд сворачивается правая страница, назад — левая (зеркально), как в AlReader
     const [leaf, under] = fwd ? [A, B] : [B, A];
@@ -674,6 +759,7 @@ export class Reader {
       cancelAnimationFrame(raf);
       this._fx = null;
       c.render(1);
+      this._traceEnd('доиграла до конца');
       requestAnimationFrame(() => requestAnimationFrame(() => c.hide()));
     };
     // время идёт по кадрам, а не по часам: если главный поток «встал» (тяжёлая страница — картинка, много ссылок),
@@ -682,6 +768,7 @@ export class Reader {
     const tick = (now) => {
       if (done) return;
       if (!t0) t0 = now;
+      if (this._trace) this._trace.dts.push(now - t0 || 0);
       el += Math.min(now - t0, 34);
       t0 = now;
       const k = Math.min(1, el / D);
@@ -695,6 +782,7 @@ export class Reader {
       done = true;
       cancelAnimationFrame(raf);
       this._fx = null;
+      this._traceEnd('ОБОРВАНА', (new Error().stack || '').split('\n').slice(2, 5).map((l) => l.trim().replace(/\(?https?:\/\/[^/]+\//, '(')).join(' | '));
       c.hide();
     };
     raf = requestAnimationFrame(tick);
@@ -1177,8 +1265,12 @@ export class Reader {
     const vp = this.viewport;
 
     // Перерисовка после загрузки картинок и при изменении размера
-    this.flow.addEventListener('load', () => this._relayoutLater(), true);
+    this.flow.addEventListener('load', (e) => {
+      this._dbg('load ' + (e.target?.tagName || ''));
+      this._relayoutLater();
+    }, true);
     new ResizeObserver(() => {
+      this._dbg('ResizeObserver');
       if (this.visible && this.book) this._relayoutLater();
     }).observe(this.stage);
 
