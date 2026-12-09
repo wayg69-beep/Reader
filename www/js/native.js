@@ -74,6 +74,8 @@ export async function pickFolder() {
 }
 /** Список файлов папки (рекурсивно): { files: [{name, uri, size}] } или null. */
 export const listFolder = (uri) => call('listFolder', { uri });
+/** Настоящее имя папки (в проводнике). */
+export const folderName = (uri) => call('folderName', { uri }).then((r) => r?.name || null, () => null);
 /** Содержимое файла по uri как ArrayBuffer. */
 export async function readFile(uri) {
   const r = await call('readFile', { uri });

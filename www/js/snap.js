@@ -154,11 +154,66 @@ function decoOf(el, flow, cs0) {
   for (let e = el; e && e !== flow.parentElement; e = e.parentElement) {
     const cs = e === el ? cs0 : getComputedStyle(e);
     const l = cs.textDecorationLine || '';
-    if (l.includes('underline')) return { ul: true, ulc: cs.textDecorationColor };
+    if (l.includes('underline')) return { ul: true, ulc: cs.textDecorationColor, uth: cs.textDecorationThickness, uoff: cs.textUnderlineOffset };
     if (l.includes('line-through')) return { ul: false, ulc: cs.textDecorationColor, lt: true };
     if (e === flow) break;
   }
   return { ul: false };
+}
+
+// Где движок на самом деле рисует подчёркивание: зависит от шрифта (его собственная «позиция подчёркивания») и от
+// text-underline-offset. Формулой не угадать — рисуем пробную строку с подчёркиванием и смотрим, на какой строке пикселей оно лежит.
+const ulCache = new Map();
+function ulMetrics(st, dpr, onReady) {
+  const key = [st.font, st.ls, st.uth, st.uoff, dpr].join('|');
+  const hit = ulCache.get(key);
+  if (hit !== undefined) return hit && hit.v ? hit.v : null;
+  const ent = { v: null };
+  ulCache.set(key, ent);
+  try {
+    const sample = 'ММММ ММММ';
+    const asc = domAscent(st.font, st.ls, 'normal', sample);
+    if (asc == null) return null;
+    const w = 300;
+    const h = 100;
+    const css = `font:${st.font};letter-spacing:${st.ls};line-height:normal;white-space:pre;position:absolute;left:10px;top:10px;color:#000;margin:0;text-decoration:underline;text-decoration-thickness:${st.uth || 'auto'};text-underline-offset:${st.uoff || 'auto'}`;
+    const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="${esc(css)}">${sample}</div></foreignObject></svg>`;
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const W = Math.round(w * dpr);
+        const H = Math.round(h * dpr);
+        const cv = document.createElement('canvas');
+        cv.width = W;
+        cv.height = H;
+        const cx = cv.getContext('2d', { willReadFrequently: true });
+        cx.drawImage(img, 0, 0, W, H);
+        const d = cx.getImageData(0, 0, W, H).data;
+        // ширина текста: самая широкая строка с чернилами
+        const cov = new Float64Array(H);
+        let widest = 0;
+        for (let y = 0; y < H; y++) {
+          let n = 0;
+          for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 128) n++;
+          cov[y] = n;
+          if (n > widest) widest = n;
+        }
+        const base = Math.round((10 + asc) * dpr);
+        // подчёркивание — строки ниже базовой линии, где закрашена почти вся ширина строки
+        const rows = [];
+        for (let y = base - 1; y < H; y++) if (cov[y] >= widest * 0.9) rows.push(y);
+        if (rows.length) {
+          let n = 1;
+          while (rows[n] === rows[0] + n) n++;
+          ent.v = { off: (rows[0] - base) / dpr, th: n / dpr };
+          onReady?.();
+        }
+      } catch { /* останется формула */ }
+    };
+    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  } catch { /* останется формула */ }
+  return null;
 }
 
 function hasFx(cs) {
@@ -356,8 +411,13 @@ export function snapPage(reader, page, dpr) {
       // у слова, перенесённого на следующую строку, прямоугольник — только первой буквы: ширину берём по тексту куска
       const lw = Math.max(rect.width, ctx.measureText(str).width);
       ctx.fillStyle = st.ulc || st.color;
-      if (st.ul) ctx.fillRect(x, base + Math.max(1.5, st.size * 0.1), lw, 1);
-      else ctx.fillRect(x, base - st.size * 0.3, lw, 1);
+      if (st.ul) {
+        // положение и толщину берём из пробной отрисовки; линия — по целым физическим пикселям, как рисует движок
+        const m = ulMetrics(st, dpr, () => reader._blockReady?.());
+        const off = m ? m.off : Math.max(1.5, st.size * 0.1);
+        const th = m ? m.th : 1;
+        ctx.fillRect(x, Math.round((base + off) * dpr) / dpr, lw, th);
+      } else ctx.fillRect(x, base - st.size * 0.3, lw, 1);
     }
     ctx.globalAlpha = 1;
   };
@@ -395,7 +455,9 @@ export function snapPage(reader, page, dpr) {
       const r = cr[cr.length - 1];
       if (!r || (word[i] === '\u00ad' && r.width < 0.5 && i < word.length - 1)) continue;
       if (lastTop != null && Math.abs(r.top - lastTop) > 2) {
-        flush(i, true);
+        // дефис на конце строки есть, только если Chrome отдал для этого символа ещё и прямоугольник дефиса (cr.length > 1);
+        // после «/» или при переносе длинной ссылки по символам дефиса нет
+        flush(i, cr.length > 1);
         from = i;
         startRect = r;
       }

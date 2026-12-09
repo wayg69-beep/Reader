@@ -491,32 +491,56 @@ async function addFolderFiles(chosen) {
   toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed ? `, не удалось: ${failed}` : ''}`, 4500);
 }
 
-/** При каждом заходе в приложение смотрим, не появились ли в выбранной папке новые книги. */
+/** Папки под наблюдением. Раньше была одна («booksFolder») — переносим в список. */
+function getFolders() {
+  let list = prefs.get('booksFolders', null);
+  if (!Array.isArray(list)) {
+    const old = prefs.get('booksFolder', null);
+    list = old ? [old] : [];
+    prefs.set('booksFolders', list);
+  }
+  return list;
+}
+const setFolders = (list) => prefs.set('booksFolders', list);
+/** Имя вида «1000012345» или «msf:…» — это номер документа, а не название. */
+const badName = (n) => !n || /^(msf:)?\d+$/.test(n) || /^[a-z]+:\d+$/i.test(n);
+
+/** При каждом заходе в приложение смотрим, не появились ли в выбранных папках новые книги. */
 let folderChecking = false;
 async function checkFolder() {
   const banner = $('#folder-banner');
-  const cur = prefs.get('booksFolder', null);
-  if (!NATIVE || !cur || !readerEl.hidden || folderChecking) {
-    if (!cur) banner.hidden = true;
+  const folders = getFolders();
+  if (!NATIVE || !folders.length || !readerEl.hidden || folderChecking) {
+    if (!folders.length) banner.hidden = true;
     return;
   }
   folderChecking = true;
   try {
-    const r = await native.listFolder(cur.uri);
-    if (!r?.files) return;
     const known = await library.list();
     const seen = new Set(prefs.get('folderSeen', []));
-    const fresh = r.files.filter(
-      (f) => BOOK_EXT.test(f.name) && !known.some((k) => k.name === f.name && k.size === f.size) && !seen.has(f.name + ':' + f.size),
-    );
+    const fresh = [];
+    const where = [];
+    const taken = new Set();
+    for (const cur of folders) {
+      const r = await native.listFolder(cur.uri);
+      if (!r?.files) continue;
+      const mine = r.files.filter((f) => {
+        const key = f.name + ':' + f.size;
+        if (!BOOK_EXT.test(f.name) || seen.has(key) || taken.has(key)) return false;
+        return !known.some((k) => k.name === f.name && k.size === f.size);
+      });
+      mine.forEach((f) => taken.add(f.name + ':' + f.size));
+      if (mine.length) where.push(`«${cur.name}»: ${mine.length}`);
+      fresh.push(...mine);
+    }
     if (!fresh.length) {
       banner.hidden = true;
       return;
     }
     banner.replaceChildren(
-      el('span', { text: `В папке «${cur.name}» новых книг: ${fresh.length}` }),
+      el('span', { text: `Новых книг: ${fresh.length} (${where.join(', ')})` }),
       el('button', { class: 'btn primary', onclick: () => addFolderFiles(fresh) }, 'Добавить'),
-      el('button', { class: 'btn', onclick: () => openFolder() }, 'Выбрать…'),
+      el('button', { class: 'btn', onclick: () => openFolder() }, 'Папки…'),
       el('button', { class: 'btn', onclick: () => {
         prefs.set('folderSeen', [...seen, ...fresh.map((f) => f.name + ':' + f.size)]);
         banner.hidden = true;
@@ -529,24 +553,51 @@ async function checkFolder() {
 }
 
 async function openFolder() {
-  const sheet = openSheet({ title: 'Папка с книгами', pad: true });
+  const sheet = openSheet({ title: 'Папки с книгами', pad: true });
   const body = sheet.body;
-  const folder = prefs.get('booksFolder', null);
   const draw = async () => {
     body.replaceChildren();
-    const cur = prefs.get('booksFolder', null);
+    const folders = getFolders();
     body.append(
-      el('p', { text: cur ? `Папка: ${cur.name}` : 'Папка не выбрана. Выберите папку, где у вас лежат книги — приложение запомнит её.' }),
+      el('p', { text: folders.length
+        ? 'Приложение следит за этими папками и предложит добавить новые книги.'
+        : 'Папки не выбраны. Выберите папку, где лежат книги — приложение запомнит её. Можно добавить несколько.' }),
+    );
+    for (const f of folders) {
+      const nameEl = el('b', { text: f.name });
+      const row = el('div', { class: 'folder-row' },
+        el('span', { class: 'folder-name' }, iconEl('i-folder'), nameEl),
+        el('button', { class: 'btn', onclick: () => scan(f) }, 'Книги'),
+        el('button', { class: 'btn', onclick: () => {
+          setFolders(getFolders().filter((x) => x.uri !== f.uri));
+          toast(`Папка «${f.name}» больше не отслеживается`, 2500);
+          checkFolder();
+          draw();
+        } }, 'Убрать'),
+      );
+      body.append(row);
+      // у старых записей вместо названия мог остаться номер — спрашиваем настоящее имя
+      if (badName(f.name)) {
+        native.folderName(f.uri).then((n) => {
+          if (!n || n === f.name) return;
+          setFolders(getFolders().map((x) => (x.uri === f.uri ? { ...x, name: n } : x)));
+          nameEl.textContent = n;
+        });
+      }
+    }
+    body.append(
       el('div', { class: 'set-actions tight' },
         el('button', { class: 'btn primary', onclick: async () => {
           const r = await native.pickFolder();
-          if (r?.uri) {
-            prefs.set('booksFolder', { uri: r.uri, name: r.name || r.uri });
-            prefs.set('folderSeen', []);
-            draw();
+          if (!r?.uri) return;
+          const list = getFolders();
+          if (list.some((x) => x.uri === r.uri)) toast('Эта папка уже в списке', 2000);
+          else {
+            setFolders([...list, { uri: r.uri, name: r.name || r.uri }]);
+            checkFolder();
           }
-        } }, iconEl('i-folder'), cur ? 'Выбрать другую папку…' : 'Выбрать папку…'),
-        cur ? el('button', { class: 'btn', onclick: () => scan(cur) }, 'Показать книги из папки') : null,
+          draw();
+        } }, iconEl('i-folder'), folders.length ? 'Добавить ещё папку…' : 'Выбрать папку…'),
       ),
     );
   };
@@ -554,7 +605,7 @@ async function openFolder() {
     body.replaceChildren(el('p', { text: 'Ищу книги…' }));
     const r = await native.listFolder(cur.uri);
     if (!r || !r.files) {
-      body.replaceChildren(el('p', { text: 'Не удалось прочитать папку. Выберите её заново.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+      body.replaceChildren(el('p', { text: 'Не удалось прочитать папку. Уберите её и добавьте заново.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
       return;
     }
     const known = await library.list();
@@ -579,13 +630,14 @@ async function openFolder() {
       await addFolderFiles(chosen);
     } }, 'Добавить выбранные');
     body.append(
-      el('p', { text: `Найдено книг: ${files.length}` }),
+      el('p', { text: `Папка «${cur.name}», найдено книг: ${files.length}` }),
       el('div', { class: 'set-actions tight' }, addBtn, el('button', { class: 'btn', onclick: () => checks.forEach((c) => (c.input.checked = true)) }, 'Выбрать все'), el('button', { class: 'btn', onclick: draw }, 'Назад')),
       list,
     );
   }
   await draw();
-  if (folder) scan(folder);
+  const only = getFolders();
+  if (only.length === 1) scan(only[0]);
 }
 
 async function openBook(id) {
