@@ -3,6 +3,7 @@ import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffset
 import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
 import { snapPage, canSnap, texLoad, texBlend, texSize } from './snap.js';
+import { texInfo } from './textures.js';
 import { Highlighter } from './highlight.js';
 import { PageCounter } from './pagecount.js';
 
@@ -78,8 +79,10 @@ export class Reader {
   /** Фон-текстура: пока плитка не загружена, остаётся прежний фон (без мигания); после загрузки сбрасываем кэш снимков. */
   _applyTexture() {
     const s = this.s, r = this.root.style;
-    if (!s.texture || s.texture === 'none') { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; return; }
-    const key = [s.texture, s.texMode, s.texAlpha, s.texScale, s.colorBg].join('|');
+    const info = texInfo(s.texture);
+    if (!info) { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; return; }
+    const own = s.texMode === 'color' ? `rgb(${info[3].join(',')})` : s.colorBg;
+    const key = [s.texture, s.texMode, s.texAlpha, s.texScale, own].join('|');
     const e = texLoad(s.texture, s.texMode);
     if (!e.ok) e.cbs.push(() => {
       this._applyTexture();
@@ -88,11 +91,12 @@ export class Reader {
       this._snaps?.clear();
     });
     if (!e.ok) return;
+    r.setProperty('--bg', own);
     if (this._texKey === key) return;
     this._texKey = key;
     const a = Math.max(0, Math.min(100, s.texAlpha ?? 100));
     const sz = texSize(s, e.img);
-    const cover = `color-mix(in srgb, ${s.colorBg} ${100 - a}%, transparent)`;
+    const cover = `color-mix(in srgb, ${own} ${100 - a}%, transparent)`;
     const bm = texBlend(s, getComputedStyle(this.root).backgroundColor);
     r.setProperty('background-image', `linear-gradient(${cover}, ${cover}), url(${e.url})`);
     r.setProperty('background-blend-mode', `normal, ${bm}`);

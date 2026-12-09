@@ -1,6 +1,7 @@
 // Снимок страницы в canvas: рисуем слова по их реальным координатам из живой вёрстки (Range.getClientRects),
 // поэтому текст совпадает с экранным, а стоимость не зависит от размера главы.
 import { HL_PAD } from './highlight.js';
+import { texInfo } from './textures.js';
 
 const BLOCKS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'PRE', 'FIGURE']);
 const WORD = /[^\s]+/g;
@@ -290,25 +291,48 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
 }
 
 const TEX = new Map();
-/** Загрузка плитки текстуры; cb вызывается, когда картинка готова (сразу, если уже есть). */
-export function texLoad(name, mode, cb) {
-  const url = `textures/${mode === 'color' ? '' : 'm_'}${name}.jpg`;
-  let e = TEX.get(url);
+/** Загрузка плитки: kind map — как есть; add — только светлые участки карты; sub — только тёмные. */
+export function texLoad(id, mode, cb) {
+  const info = texInfo(id);
+  if (!info) return { ok: false, cbs: [], none: true };
+  const kind = mode === 'add' || mode === 'sub' ? mode : 'map';
+  const key = info[1] + '|' + kind;
+  let e = TEX.get(key);
   if (!e) {
+    e = { img: null, ok: false, url: '', cbs: [] };
+    TEX.set(key, e);
     const img = new Image();
-    e = { img, ok: false, url, cbs: [] };
-    img.onload = () => { img.decode?.().catch(() => {}).finally(() => { e.ok = true; e.cbs.splice(0).forEach((f) => f()); }); };
-    img.src = url;
-    TEX.set(url, e);
+    img.onload = async () => {
+      try { await img.decode?.(); } catch (_) { /* ок */ }
+      let src = img;
+      if (kind !== 'map') {
+        const cv = document.createElement('canvas');
+        cv.width = img.width; cv.height = img.height;
+        const c = cv.getContext('2d');
+        c.drawImage(img, 0, 0);
+        const d = c.getImageData(0, 0, cv.width, cv.height), a = d.data;
+        for (let i = 0; i < a.length; i += 4) {
+          const g = a[i] - 128;
+          const v = kind === 'add' ? Math.min(255, Math.max(0, g) * 2.2) : 255 - Math.min(255, Math.max(0, -g) * 2.2);
+          a[i] = a[i + 1] = a[i + 2] = v;
+        }
+        c.putImageData(d, 0, 0);
+        src = cv;
+      }
+      e.img = src;
+      const done = () => { e.ok = true; e.cbs.splice(0).forEach((f) => f()); };
+      if (src instanceof HTMLCanvasElement) src.toBlob((bl) => { e.url = URL.createObjectURL(bl); done(); }, 'image/png');
+      else { e.url = img.src; done(); }
+    };
+    img.src = `textures/${info[1]}.jpg`;
   }
-  if (e.ok) { cb?.(); } else if (cb) e.cbs.push(cb);
+  if (e.ok) cb?.(); else if (cb) e.cbs.push(cb);
   return e;
 }
 export function texBlend(st, bgCss) {
-  if (st.texMode === 'color') return 'normal';
-  const m = /(\d+)[^\d]+(\d+)[^\d]+(\d+)/.exec(bgCss || '');
-  const l = m ? (0.299 * m[1] + 0.587 * m[2] + 0.114 * m[3]) / 255 : 1;
-  return l < 0.4 ? 'hard-light' : 'overlay';
+  if (st.texMode === 'add') return 'screen';
+  if (st.texMode === 'sub') return 'multiply';
+  return 'hard-light';
 }
 export function texSize(st, img) {
   return (img.width / (window.devicePixelRatio || 1)) * (st.texScale || 100) / 100;
@@ -317,7 +341,7 @@ function texFill(ctx, reader, sr, SW, SH, bgCss) {
   const st = reader.s;
   if (!st || !st.texture || st.texture === 'none') return;
   const e = texLoad(st.texture, st.texMode);
-  if (!e.ok) return;
+  if (!e.ok || e.none) return;
   const rr = reader.root.getBoundingClientRect();
   const sz = texSize(st, e.img);
   const pat = ctx.createPattern(e.img, 'repeat');

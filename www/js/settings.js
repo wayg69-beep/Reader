@@ -1,5 +1,7 @@
 // Модель настроек: общие + 4 профиля (как в AlReader), темы, шрифты, действия, описание экранов.
 
+import { TEXTURES } from './textures.js';
+
 export const FONTS = [
   ['Georgia, "Times New Roman", serif', 'Georgia'],
   ['"Noto Serif", "Droid Serif", Georgia, serif', 'Noto Serif'],
@@ -129,7 +131,7 @@ export const PROFILE_DEFAULTS = {
   lineHeight: 1.45, letterSpacing: 0, wordSpacing: 0, textOpacity: 100,
   colorText: '#1f1d1a', colorBg: '#fbf8f1', colorLink: LINK_L, colorHeading: '', colorStatus: '',
   colorSelection: '#7fb2ff', colorFound: '#7fd6c2', colorFoundCur: '#ff9d5c',
-  brightness: 0, texture: 'none', texMode: 'map', texScale: 100, texAlpha: 100,
+  brightness: 0, texture: 'none', texMode: 'map', texScale: 100, texAlpha: 45,
   marginTop: 18, marginBottom: 18, marginLeft: 22, marginRight: 22,
   columns: 'auto', colGap: 40,
   align: 'justify', hyphens: true, indent: 1.4, para: 0, emptyLine: 1,
@@ -168,8 +170,8 @@ export const PAGES = [
       { type: 'color', key: 'colorStatus', label: 'Строка состояния', optional: true },
       R('textOpacity', 'Прозрачность текста', 30, 100, 1, pctf),
       { type: 'section', label: 'Текстура бумаги (не зависит от темы)' },
-      SEL('texture', 'Текстура', [['none', 'Без текстуры'], ['l1', 'Светлая 1 — белая'], ['l2', 'Светлая 2 — кремовая'], ['l3', 'Светлая 3 — старая'], ['l4', 'Светлая 4 — серо-бежевая'], ['l5', 'Светлая 5 — пергамент'], ['l6', 'Светлая 6 — с крапинками'], ['d1', 'Тёмная 1 — графит'], ['d2', 'Тёмная 2 — серая'], ['d3', 'Тёмная 3 — коричневая'], ['d4', 'Тёмная 4 — синяя'], ['d5', 'Тёмная 5 — зелёная'], ['d6', 'Тёмная 6 — чёрная']]),
-      SEL('texMode', 'Как накладывать', [['map', 'Только фактура поверх моего цвета фона'], ['color', 'Цвет самой текстуры (заменяет фон)']]),
+      SEL('texture', 'Текстура', [['none', 'Без текстуры'], ...TEXTURES.map((t) => [t[0], t[2] + (t[4] ? ' (плоская)' : '')])]),
+      SEL('texMode', 'Как накладывать', [['map', 'Фактура поверх моего цвета (контраст)'], ['add', 'Добавить: только светлые участки карты'], ['sub', 'Вычесть: только тёмные участки карты'], ['color', 'Цвет самой текстуры (заменяет мой фон)']]),
       R('texAlpha', 'Насколько заметна текстура', 0, 100, 1, pctf),
       R('texScale', 'Размер зерна', 50, 500, 5, pctf),
       { type: 'section', label: 'Выделение и поиск' },
