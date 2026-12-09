@@ -290,24 +290,42 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
 }
 
 const TEX = new Map();
-function texFill(ctx, reader, sr, SW, SH) {
-  const st = reader.s;
-  if (!st || !st.texture || st.texture === 'none') return;
-  let e = TEX.get(st.texture);
+/** Загрузка плитки текстуры; cb вызывается, когда картинка готова (сразу, если уже есть). */
+export function texLoad(name, mode, cb) {
+  const url = `textures/${mode === 'color' ? '' : 'm_'}${name}.jpg`;
+  let e = TEX.get(url);
   if (!e) {
     const img = new Image();
-    e = { img, ok: false };
-    img.onload = () => { e.ok = true; reader._blockReady?.(); };
-    img.src = `textures/${st.texture}.jpg`;
-    TEX.set(st.texture, e);
+    e = { img, ok: false, url, cbs: [] };
+    img.onload = () => { img.decode?.().catch(() => {}).finally(() => { e.ok = true; e.cbs.splice(0).forEach((f) => f()); }); };
+    img.src = url;
+    TEX.set(url, e);
   }
+  if (e.ok) { cb?.(); } else if (cb) e.cbs.push(cb);
+  return e;
+}
+export function texBlend(st, bgCss) {
+  if (st.texMode === 'color') return 'normal';
+  const m = /(\d+)[^\d]+(\d+)[^\d]+(\d+)/.exec(bgCss || '');
+  const l = m ? (0.299 * m[1] + 0.587 * m[2] + 0.114 * m[3]) / 255 : 1;
+  return l < 0.4 ? 'hard-light' : 'overlay';
+}
+export function texSize(st, img) {
+  return (img.width / (window.devicePixelRatio || 1)) * (st.texScale || 100) / 100;
+}
+function texFill(ctx, reader, sr, SW, SH, bgCss) {
+  const st = reader.s;
+  if (!st || !st.texture || st.texture === 'none') return;
+  const e = texLoad(st.texture, st.texMode);
   if (!e.ok) return;
   const rr = reader.root.getBoundingClientRect();
-  const sz = 256 * (st.texScale || 100) / 100;
+  const sz = texSize(st, e.img);
   const pat = ctx.createPattern(e.img, 'repeat');
   pat.setTransform(new DOMMatrix().translate(rr.left - sr.left, rr.top - sr.top).scale(sz / e.img.width));
   ctx.save();
   ctx.globalAlpha = Math.max(0, Math.min(100, st.texAlpha ?? 100)) / 100;
+  const bm = texBlend(st, bgCss);
+  if (bm !== 'normal') ctx.globalCompositeOperation = bm;
   ctx.fillStyle = pat;
   ctx.fillRect(0, 0, SW, SH);
   ctx.restore();
@@ -325,9 +343,10 @@ export function snapPage(reader, page, dpr) {
   cv.height = Math.max(1, Math.round(SH * dpr));
   const ctx = cv.getContext('2d', { alpha: false });
   ctx.scale(dpr, dpr);
-  ctx.fillStyle = getComputedStyle(reader.root).backgroundColor || '#fff';
+  const bgCss = getComputedStyle(reader.root).backgroundColor || '#fff';
+  ctx.fillStyle = bgCss;
   ctx.fillRect(0, 0, SW, SH);
-  texFill(ctx, reader, sr, SW, SH);
+  texFill(ctx, reader, sr, SW, SH, bgCss);
   ctx.textBaseline = 'alphabetic';
 
   const fr = flow.getBoundingClientRect();

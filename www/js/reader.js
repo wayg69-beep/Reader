@@ -2,7 +2,7 @@
 import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffsetIn } from './util.js';
 import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
-import { snapPage, canSnap } from './snap.js';
+import { snapPage, canSnap, texLoad, texBlend, texSize } from './snap.js';
 import { Highlighter } from './highlight.js';
 import { PageCounter } from './pagecount.js';
 
@@ -75,6 +75,31 @@ export class Reader {
     else this._updateStatus();
   }
 
+  /** Фон-текстура: пока плитка не загружена, остаётся прежний фон (без мигания); после загрузки сбрасываем кэш снимков. */
+  _applyTexture() {
+    const s = this.s, r = this.root.style;
+    if (!s.texture || s.texture === 'none') { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; return; }
+    const key = [s.texture, s.texMode, s.texAlpha, s.texScale, s.colorBg].join('|');
+    const e = texLoad(s.texture, s.texMode);
+    if (!e.ok) e.cbs.push(() => {
+      this._applyTexture();
+      this._styleVer = (this._styleVer || 0) + 1;
+      this._dropPre();
+      this._snaps?.clear();
+    });
+    if (!e.ok) return;
+    if (this._texKey === key) return;
+    this._texKey = key;
+    const a = Math.max(0, Math.min(100, s.texAlpha ?? 100));
+    const sz = texSize(s, e.img);
+    const cover = `color-mix(in srgb, ${s.colorBg} ${100 - a}%, transparent)`;
+    const bm = texBlend(s, getComputedStyle(this.root).backgroundColor);
+    r.setProperty('background-image', `linear-gradient(${cover}, ${cover}), url(${e.url})`);
+    r.setProperty('background-blend-mode', `normal, ${bm}`);
+    r.setProperty('background-size', `auto, ${sz}px ${sz}px`);
+    r.setProperty('background-position', '0 0, 0 0');
+  }
+
   _applyStyle() {
     const s = this.s;
     this._styleVer = (this._styleVer || 0) + 1;
@@ -82,15 +107,7 @@ export class Reader {
     const r = this.root.style;
     const fg = s.colorText;
     r.setProperty('--bg', s.colorBg);
-    if (s.texture && s.texture !== 'none') {
-      const a = Math.max(0, Math.min(100, s.texAlpha ?? 100));
-      const sz = 256 * (s.texScale || 100) / 100;
-      r.setProperty('background-image', `linear-gradient(color-mix(in srgb, ${s.colorBg} ${100 - a}%, transparent), color-mix(in srgb, ${s.colorBg} ${100 - a}%, transparent)), url(textures/${s.texture}.jpg)`);
-      r.setProperty('background-size', `auto, ${sz}px ${sz}px`);
-      r.setProperty('background-position', '0 0, 0 0');
-    } else {
-      r.removeProperty('background-image');
-    }
+    this._applyTexture();
     r.setProperty('--fg', fg);
     r.setProperty('--fgc', s.textOpacity < 100 ? `color-mix(in srgb, ${fg} ${s.textOpacity}%, transparent)` : fg);
     r.setProperty('--link', s.colorLink);
