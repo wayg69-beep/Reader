@@ -241,10 +241,36 @@ jobs:
                   try {
                       getContext().getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                   } catch (Exception ignored) { }
+                  String name = folderTitle(tree);
+                  r.put("uri", tree.toString());
+                  r.put("name", name);
+                  call.resolve(r);
+              }
+
+              // Настоящее имя папки (как в проводнике). Из адреса его не достать: там бывает просто номер вроде msf:1000012345
+              private String folderTitle(Uri tree) {
+                  try {
+                      String id = DocumentsContract.getTreeDocumentId(tree);
+                      Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                      try (Cursor c = getContext().getContentResolver().query(doc, new String[] { DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
+                          if (c != null && c.moveToFirst()) {
+                              String n = c.getString(0);
+                              if (n != null && !n.isEmpty()) return n;
+                          }
+                      }
+                  } catch (Exception ignored) { }
                   String name = tree.getLastPathSegment();
                   if (name != null && name.contains(":")) name = name.substring(name.lastIndexOf(':') + 1);
-                  r.put("uri", tree.toString());
-                  r.put("name", name == null || name.isEmpty() ? "папка" : name);
+                  if (name != null && name.contains("/")) name = name.substring(name.lastIndexOf('/') + 1);
+                  return name == null || name.isEmpty() ? "папка" : name;
+              }
+
+              @PluginMethod
+              public void folderName(PluginCall call) {
+                  final String u = call.getString("uri");
+                  if (u == null) { call.reject("no uri"); return; }
+                  JSObject r = new JSObject();
+                  r.put("name", folderTitle(Uri.parse(u)));
                   call.resolve(r);
               }
 
