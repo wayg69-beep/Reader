@@ -337,12 +337,13 @@ export function texBlend(st, bgCss) {
 export function texSize(st, img) {
   return (img.width / (window.devicePixelRatio || 1)) * (st.texScale || 100) / 100;
 }
-function texFill(ctx, reader, sr, SW, SH, bgCss) {
+function texFill(ctx, reader, sr, SW, SH, bgCss, over = false) {
   const st = reader.s;
   if (!st || !st.texture || st.texture === 'none') return;
+  if (!!st.texOver !== over) return; // texOver: текстура ложится поверх текста, а не под него
   const e = texLoad(st.texture, st.texMode);
   if (!e.ok || e.none) return;
-  const rr = reader.root.getBoundingClientRect();
+  const rr = over ? sr : reader.root.getBoundingClientRect();
   const sz = texSize(st, e.img);
   const pat = ctx.createPattern(e.img, 'repeat');
   pat.setTransform(new DOMMatrix().translate(rr.left - sr.left, rr.top - sr.top).scale(sz / e.img.width));
@@ -638,6 +639,7 @@ export function snapPage(reader, page, dpr) {
     }
     ctx.restore();
   }
+  texFill(ctx, reader, sr, SW, SH, '', true);
   // полоска прогресса
   const line = reader.root.querySelector('#st-line');
   if (line && getComputedStyle(line).display !== 'none') {

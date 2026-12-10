@@ -187,66 +187,87 @@ function markerFx(ctx, g, a, real, dx, dy) {
   const col = (al) => (rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${al})` : g.color);
   ctx.save();
   ctx.clip(g.path);
-  // 1. плотная кромка
-  ctx.globalAlpha = clamp(a * 0.6 * real, 0, 1);
+  // 1. плотная кромка: несколько проходов разной толщины дают мягкий (размытый) спад внутрь
   ctx.strokeStyle = g.color;
   ctx.lineJoin = 'round';
-  ctx.lineWidth = 2.4;
-  ctx.stroke(g.path);
+  for (const [lw, k] of [[6.4, 0.16], [4.4, 0.22], [2.8, 0.28], [1.4, 0.3]]) {
+    ctx.globalAlpha = clamp(a * k * real, 0, 1);
+    ctx.lineWidth = lw;
+    ctx.stroke(g.path);
+  }
   ctx.globalAlpha = 1;
   for (const b of g.bands) {
     const r = rng(b.seed);
     const h = Math.max(4, b.y1 - b.y0);
     const w = Math.max(2, b.x1 - b.x0);
-    // 2. сгущение краски у начала и конца мазка
+    // 2. сгущение краски у начала и конца мазка: «внутреннее свечение» вдоль контура, поэтому повторяет форму кончика
+    //    (угол, скос, выемку), а не режется прямой линией
     if (rgb) {
-      const ew = Math.min(w * 0.45, h * (0.7 + r() * 0.7));
+      const ew = Math.min(w * 0.5, h * (0.9 + r() * 0.8));
       for (const left of [true, false]) {
-        const k = clamp(a * real * (0.55 + r() * 0.5), 0, 1);
-        const xa = left ? b.x0 - h * 0.3 : b.x1 + h * 0.3;
+        const k = clamp(a * real * (0.5 + r() * 0.4), 0, 1);
+        const xa = left ? b.x0 - h * 0.4 : b.x1 + h * 0.4;
         const xb = left ? b.x0 + ew : b.x1 - ew;
         const gr = ctx.createLinearGradient(xa, 0, xb, 0);
         gr.addColorStop(0, col(k));
-        gr.addColorStop(0.35, col(k * 0.55));
+        gr.addColorStop(0.3, col(k * 0.7));
+        gr.addColorStop(0.65, col(k * 0.25));
         gr.addColorStop(1, col(0));
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(Math.min(xa, xb) - 2, b.y0 - 2, Math.abs(xb - xa) + 4, h + 4);
+        ctx.clip();
+        ctx.strokeStyle = gr;
+        for (const [f, kk] of [[0.7, 0.2], [0.46, 0.28], [0.28, 0.35], [0.14, 0.45]]) {
+          ctx.lineWidth = h * f;
+          ctx.globalAlpha = kk;
+          ctx.stroke(g.path);
+        }
+        // и мягкая заливка, чтобы сердцевина кончика тоже была гуще
+        ctx.globalAlpha = 0.55;
         ctx.fillStyle = gr;
-        ctx.fillRect(Math.min(xa, xb), b.y0 - 3, Math.abs(xb - xa), h + 6);
+        ctx.fillRect(Math.min(xa, xb), b.y0 - 2, Math.abs(xb - xa), h + 4);
+        ctx.restore();
       }
     }
-    // 3. пятна плотности: тёмные дополняют цвет, светлые «выедают» его
+    // 3. пятна плотности: тёмные дополняют цвет, светлые «выедают» его (крупные и мягкие)
     const nb = clamp(Math.round(w / (h * 1.8)), 1, 14);
     for (let i = 0; i < nb; i++) {
       const cx = b.x0 + w * r();
       const cy = b.y0 + h * (0.3 + 0.4 * r());
-      const rx = h * (0.9 + r() * 1.6);
-      const ry = h * (0.55 + r() * 0.45);
+      const rx = h * (1.1 + r() * 1.8);
+      const ry = h * (0.6 + r() * 0.5);
       const dark = r() < 0.5;
-      const k = (0.25 + r() * 0.3) * real;
+      const k = (0.2 + r() * 0.25) * real;
       ctx.save();
       ctx.translate(cx, cy);
       ctx.scale(rx, ry);
       const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      if (dark && rgb) { gr.addColorStop(0, col(clamp(a * k, 0, 1))); gr.addColorStop(1, col(0)); ctx.globalCompositeOperation = 'source-over'; }
-      else { gr.addColorStop(0, `rgba(0,0,0,${k * 0.8})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.globalCompositeOperation = 'destination-out'; }
+      if (dark && rgb) { gr.addColorStop(0, col(clamp(a * k, 0, 1))); gr.addColorStop(0.5, col(clamp(a * k * 0.5, 0, 1))); gr.addColorStop(1, col(0)); ctx.globalCompositeOperation = 'source-over'; }
+      else { gr.addColorStop(0, `rgba(0,0,0,${k * 0.7})`); gr.addColorStop(0.5, `rgba(0,0,0,${k * 0.35})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.globalCompositeOperation = 'destination-out'; }
       ctx.fillStyle = gr;
       ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
     }
-    // 4. прожилки вдоль хода маркера
-    const ns = clamp(Math.round(h / 2.8), 3, 9);
+    // 4. прожилки вдоль хода маркера: влажные, поэтому широкие и без резких краёв (несколько проходов с убывающей толщиной)
+    const ns = clamp(Math.round(h / 3.4), 2, 7);
     ctx.lineCap = 'round';
     for (let i = 0; i < ns; i++) {
-      const y = b.y0 + h * (0.1 + 0.8 * r());
+      const y = b.y0 + h * (0.14 + 0.72 * r());
       const xs = b.x0 + w * r() * 0.35;
       const xe = b.x1 - w * r() * 0.35;
       const dark = r() < 0.5;
-      ctx.lineWidth = 0.5 + r() * 1.2;
-      ctx.beginPath();
-      ctx.moveTo(xs, y);
-      ctx.lineTo(xe, y + (r() - 0.5) * 1.2);
-      if (dark) { ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = g.color; ctx.globalAlpha = clamp(a * 0.4 * real, 0, 1); }
-      else { ctx.globalCompositeOperation = 'destination-out'; ctx.strokeStyle = '#000'; ctx.globalAlpha = 0.26 * real; }
-      ctx.stroke();
+      const lw = 1.6 + r() * 2.4;
+      const dy = (r() - 0.5) * 1.6;
+      for (const [f, k] of [[2.6, 0.3], [1.7, 0.4], [1, 0.5]]) {
+        ctx.lineWidth = lw * f;
+        ctx.beginPath();
+        ctx.moveTo(xs, y);
+        ctx.lineTo(xe, y + dy);
+        if (dark) { ctx.globalCompositeOperation = 'source-over'; ctx.strokeStyle = g.color; ctx.globalAlpha = clamp(a * 0.22 * real * k * 2, 0, 1); }
+        else { ctx.globalCompositeOperation = 'destination-out'; ctx.strokeStyle = '#000'; ctx.globalAlpha = 0.12 * real * k * 2; }
+        ctx.stroke();
+      }
     }
     ctx.globalCompositeOperation = 'source-over';
     ctx.globalAlpha = 1;
@@ -256,7 +277,7 @@ function markerFx(ctx, g, a, real, dx, dy) {
   if (pat) {
     pat.setTransform(new DOMMatrix().translate(((dx % 128) + 128) % 128, ((dy % 128) + 128) % 128).scale(0.5));
     ctx.globalCompositeOperation = 'destination-out';
-    ctx.globalAlpha = 0.34 * real;
+    ctx.globalAlpha = 0.24 * real;
     ctx.fillStyle = pat;
     ctx.fillRect(-1e4, -1e4, 2e4, 2e4);
   }

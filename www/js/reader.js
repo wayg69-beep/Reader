@@ -80,9 +80,9 @@ export class Reader {
   _applyTexture() {
     const s = this.s, r = this.root.style;
     const info = texInfo(s.texture);
-    if (!info) { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; return; }
+    if (!info) { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; this._texEl?.remove(); this._texEl = null; return; }
     const own = s.texMode === 'color' ? `rgb(${info[3].join(',')})` : s.colorBg;
-    const key = [s.texture, s.texMode, s.texAlpha, s.texScale, own].join('|');
+    const key = [s.texture, s.texMode, s.texAlpha, s.texScale, own, s.texOver ? 1 : 0].join('|');
     const e = texLoad(s.texture, s.texMode);
     if (!e.ok) e.cbs.push(() => {
       this._applyTexture();
@@ -97,8 +97,23 @@ export class Reader {
     this._texKey = key;
     const a = Math.max(0, Math.min(100, s.texAlpha ?? 100));
     const sz = texSize(s, e.img);
-    const cover = `color-mix(in srgb, ${own} ${100 - a}%, transparent)`;
     const bm = texBlend(s, getComputedStyle(this.root).backgroundColor);
+    if (s.texOver) {
+      // текстура одним слоем поверх всего (текст, выделения) — в снимке для листания она рисуется так же
+      r.removeProperty('background-image');
+      r.removeProperty('background-blend-mode');
+      let el = this._texEl;
+      if (!el) {
+        el = this._texEl = document.createElement('div');
+        el.id = 'texover';
+        this.stage.insertBefore(el, this.stage.querySelector('#statusbar'));
+      }
+      el.style.cssText = `position:absolute;inset:0;pointer-events:none;background-image:url(${e.url});background-size:${sz}px ${sz}px;background-position:0 0;mix-blend-mode:${bm};opacity:${a / 100}`;
+      return;
+    }
+    this._texEl?.remove();
+    this._texEl = null;
+    const cover = `color-mix(in srgb, ${own} ${100 - a}%, transparent)`;
     r.setProperty('background-image', `linear-gradient(${cover}, ${cover}), url(${e.url})`);
     r.setProperty('background-blend-mode', `normal, ${bm}`);
     r.setProperty('background-size', `auto, ${sz}px ${sz}px`);
