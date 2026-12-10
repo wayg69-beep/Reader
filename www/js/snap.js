@@ -233,7 +233,7 @@ function hasFx(cs) {
 }
 
 function blockImage(reader, block, rect, dpr, fx, fy) {
-  if (/UF /.test(getComputedStyle(block).fontFamily)) return null; // пользовательский шрифт в SVG не доедет
+  if (/UF |Lora|Bitter|Roboto|Open Sans|Source Sans|Liberation Serif|Carlito|DejaVu Sans Mono|Comic Relief/.test(getComputedStyle(block).fontFamily)) return null; // встроенные и пользовательские шрифты в SVG не доедут
   const key = [reader._styleVer || 0, dpr, Math.round(rect.width), Math.round(rect.height), Math.round(fx * 1000), Math.round(fy * 1000), block.outerHTML].join('|');
   const ent = blockImgs.get(key);
   if (ent) return ent.img || null;

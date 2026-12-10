@@ -3,17 +3,19 @@
 import { TEXTURES } from './textures.js';
 
 export const FONTS = [
-  ['Georgia, "Times New Roman", serif', 'Georgia'],
-  ['"Noto Serif", "Droid Serif", Georgia, serif', 'Noto Serif'],
-  ['"Palatino Linotype", Palatino, "Book Antiqua", serif', 'Palatino'],
-  ['"Times New Roman", Times, serif', 'Times New Roman'],
+  ['Georgia, "Times New Roman", serif', 'Georgia (системный)'],
+  ['Lora, Georgia, serif', 'Lora — с засечками, любая толщина'],
+  ['Bitter, Georgia, serif', 'Bitter — брусковые засечки, любая толщина'],
+  ['"Liberation Serif", "Times New Roman", Times, serif', 'Times (Liberation Serif)'],
+  ['"Noto Serif", "Droid Serif", Georgia, serif', 'Noto Serif (системный)'],
   ['serif', 'Системный с засечками'],
+  ['Roboto, Arial, sans-serif', 'Roboto — любая толщина'],
+  ['"Open Sans", Arial, sans-serif', 'Open Sans — любая толщина'],
+  ['"Source Sans 3", Arial, sans-serif', 'Source Sans — любая толщина'],
+  ['Carlito, Calibri, sans-serif', 'Carlito (как Calibri)'],
   ['system-ui, -apple-system, "Segoe UI", Roboto, sans-serif', 'Системный без засечек'],
-  ['Roboto, "Helvetica Neue", Arial, sans-serif', 'Roboto / Arial'],
-  ['Verdana, Geneva, sans-serif', 'Verdana'],
-  ['"Trebuchet MS", "Segoe UI", sans-serif', 'Trebuchet'],
-  ['"Courier New", ui-monospace, monospace', 'Моноширинный'],
-  ['cursive', 'Рукописный'],
+  ['"DejaVu Sans Mono", "Courier New", monospace', 'Моноширинный (DejaVu Mono)'],
+  ['"Comic Relief", cursive', 'Рукописный (Comic Relief)'],
 ];
 
 const LINK_L = '#1a5fb4';

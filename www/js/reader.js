@@ -57,6 +57,8 @@ export class Reader {
       if (pos) this.cb.position(pos, this.percent());
     }, 350);
     this._relayoutLater = debounce(() => this.relayout(), 150);
+    // шрифт догрузился уже после вёрстки — пересчитываем страницы
+    document.fonts?.addEventListener?.('loadingdone', () => { if (this.book) this._relayoutLater(); });
     this.selecting = false; // идёт выделение маркером: тапы и жесты отключены
     this.hl = new Highlighter(this);
     this.pc = new PageCounter(this); // нумерация страниц всей книги
@@ -135,6 +137,7 @@ export class Reader {
     r.setProperty('--fs', s.fontSize + 'px');
     r.setProperty('--lh', s.lineHeight);
     r.setProperty('--ff', s.fontFamily);
+    { const nm = /^\s*"?([^",]+)"?/.exec(s.fontFamily || ''); if (nm && document.fonts?.load) for (const st of ['normal 400', 'normal 700', 'italic 400', 'italic 700']) document.fonts.load(`${st} 16px "${nm[1]}"`).catch(() => {}); }
     r.setProperty('--fw', String(s.bold ? Math.max(700, Number(s.weight)) : Number(s.weight)));
     r.setProperty('--fi', s.italic ? 'italic' : 'normal');
     r.setProperty('--ls', s.letterSpacing + 'em');
