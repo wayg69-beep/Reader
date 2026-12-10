@@ -856,9 +856,9 @@ export class Reader {
     const run = (i) => {
       if (i >= todo.length || key !== this._snapKey(this.page) || this._fx) return;
       this._snap(todo[i]);
-      this._preTimer = setTimeout(() => run(i + 1), 60);
+      this._preTimer = setTimeout(() => run(i + 1), 40);
     };
-    this._preTimer = setTimeout(() => run(0), 160);
+    this._preTimer = setTimeout(() => run(0), 100);
   }
 
   /** Лист для следующей страницы собираем заранее, в простое, — тогда в момент листания нет ни вёрстки, ни «подвисания». */

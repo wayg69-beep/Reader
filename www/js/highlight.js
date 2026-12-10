@@ -152,6 +152,7 @@ function addBand(path, x0, x1, y0, y1, seed, first, last, cutL = false, cutR = f
 
 // ------------------------------------------------------------ «живая» краска маркера --
 let GRAIN = null;
+let HLTMP = null;
 function grainTile() {
   if (GRAIN) return GRAIN;
   const c = document.createElement('canvas');
@@ -182,7 +183,7 @@ function rgbOf(c) {
  * вдоль мазка идут светлые и тёмные прожилки, плотность плывёт пятнами, плюс мелкое зерно бумаги.
  * Всё считается от семян полос — живая страница и снимок для листания рисуют одинаково.
  */
-function markerFx(ctx, g, a, real, dx, dy) {
+function markerFx(ctx, g, a, real, dx, dy, bb) {
   const rgb = rgbOf(g.color);
   const col = (al) => (rgb ? `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${al})` : g.color);
   ctx.save();
@@ -218,10 +219,10 @@ function markerFx(ctx, g, a, real, dx, dy) {
         ctx.rect(Math.min(xa, xb) - 2, b.y0 - 2, Math.abs(xb - xa) + 4, h + 4);
         ctx.clip();
         ctx.strokeStyle = gr;
-        for (const [f, kk] of [[0.7, 0.2], [0.46, 0.28], [0.28, 0.35], [0.14, 0.45]]) {
+        for (const [f, kk] of [[0.6, 0.24], [0.3, 0.38], [0.14, 0.5]]) {
           ctx.lineWidth = h * f;
           ctx.globalAlpha = kk;
-          ctx.stroke(g.path);
+          ctx.stroke(b.path);
         }
         // и мягкая заливка, чтобы сердцевина кончика тоже была гуще
         ctx.globalAlpha = 0.55;
@@ -231,7 +232,7 @@ function markerFx(ctx, g, a, real, dx, dy) {
       }
     }
     // 3. пятна плотности: тёмные дополняют цвет, светлые «выедают» его (крупные и мягкие)
-    const nb = clamp(Math.round(w / (h * 1.8)), 1, 14);
+    const nb = clamp(Math.round(w / (h * 3.2)), 1, 7);
     for (let i = 0; i < nb; i++) {
       const cx = b.x0 + w * r();
       const cy = b.y0 + h * (0.3 + 0.4 * r());
@@ -243,14 +244,14 @@ function markerFx(ctx, g, a, real, dx, dy) {
       ctx.translate(cx, cy);
       ctx.scale(rx, ry);
       const gr = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      if (dark && rgb) { gr.addColorStop(0, col(clamp(a * k, 0, 1))); gr.addColorStop(0.5, col(clamp(a * k * 0.5, 0, 1))); gr.addColorStop(1, col(0)); ctx.globalCompositeOperation = 'source-over'; }
-      else { gr.addColorStop(0, `rgba(0,0,0,${k * 0.7})`); gr.addColorStop(0.5, `rgba(0,0,0,${k * 0.35})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.globalCompositeOperation = 'destination-out'; }
+      if (dark && rgb) { gr.addColorStop(0, col(clamp(a * k, 0, 1))); gr.addColorStop(1, col(0)); ctx.globalCompositeOperation = 'source-over'; }
+      else { gr.addColorStop(0, `rgba(0,0,0,${k * 0.7})`); gr.addColorStop(1, 'rgba(0,0,0,0)'); ctx.globalCompositeOperation = 'destination-out'; }
       ctx.fillStyle = gr;
       ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
     }
     // 4. прожилки вдоль хода маркера: влажные, поэтому широкие и без резких краёв (несколько проходов с убывающей толщиной)
-    const ns = clamp(Math.round(h / 3.4), 2, 7);
+    const ns = clamp(Math.round(h / 4.5), 2, 5);
     ctx.lineCap = 'round';
     for (let i = 0; i < ns; i++) {
       const y = b.y0 + h * (0.14 + 0.72 * r());
@@ -259,7 +260,7 @@ function markerFx(ctx, g, a, real, dx, dy) {
       const dark = r() < 0.5;
       const lw = 1.6 + r() * 2.4;
       const dy = (r() - 0.5) * 1.6;
-      for (const [f, k] of [[2.6, 0.3], [1.7, 0.4], [1, 0.5]]) {
+      for (const [f, k] of [[2.4, 0.4], [1, 0.6]]) {
         ctx.lineWidth = lw * f;
         ctx.beginPath();
         ctx.moveTo(xs, y);
@@ -279,7 +280,7 @@ function markerFx(ctx, g, a, real, dx, dy) {
     ctx.globalCompositeOperation = 'destination-out';
     ctx.globalAlpha = 0.24 * real;
     ctx.fillStyle = pat;
-    ctx.fillRect(-1e4, -1e4, 2e4, 2e4);
+    if (bb) ctx.fillRect(bb.x, bb.y, bb.w, bb.h);
   }
   ctx.restore();
 }
@@ -448,18 +449,26 @@ export class Highlighter {
       if (!list.some((it) => it.mode === mode)) return;
       // холст снимка непрозрачный: «выедающие» слои (светлые прожилки, зерно) стёрли бы фон, поэтому рисуем на прозрачном и накладываем
       const t = ctx.getTransform();
-      const tmp = document.createElement('canvas');
-      tmp.width = ctx.canvas.width;
-      tmp.height = ctx.canvas.height;
+      const tmp = (HLTMP ||= document.createElement('canvas'));
+      if (tmp.width !== ctx.canvas.width || tmp.height !== ctx.canvas.height) { tmp.width = ctx.canvas.width; tmp.height = ctx.canvas.height; }
       const tc = tmp.getContext('2d');
       tc.setTransform(t);
       this.drawInto(tc, mode, dx, dy, W, H, list, false);
-      ctx.save();
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      const bm = this.reader.s?.hlBlend || 'normal';
-      if (bm !== 'normal') ctx.globalCompositeOperation = bm;
-      ctx.drawImage(tmp, 0, 0);
-      ctx.restore();
+      const bb = this._bb;
+      if (!bb) return;
+      // переносим и затем стираем только ту область, где рисовали
+      const sx = Math.max(0, Math.floor(bb.x * t.a)), sy = Math.max(0, Math.floor(bb.y * t.d));
+      const sw = Math.min(tmp.width - sx, Math.ceil(bb.w * t.a) + 1), sh = Math.min(tmp.height - sy, Math.ceil(bb.h * t.d) + 1);
+      if (sw > 0 && sh > 0) {
+        ctx.save();
+        ctx.setTransform(1, 0, 0, 1, 0, 0);
+        const bm = this.reader.s?.hlBlend || 'normal';
+        if (bm !== 'normal') ctx.globalCompositeOperation = bm;
+        ctx.drawImage(tmp, sx, sy, sw, sh, sx, sy, sw, sh);
+        ctx.restore();
+        tc.setTransform(1, 0, 0, 1, 0, 0);
+        tc.clearRect(sx, sy, sw, sh);
+      }
       return;
     }
     const groups = new Map();
@@ -476,12 +485,18 @@ export class Highlighter {
         const y0 = l.y0 + dy;
         const y1 = l.y1 + dy;
         if (x1 < -40 || x0 > W + 40 || y1 < -40 || y0 > H + 40) return;
-        addBand(grp.path, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1, i === 0 && !!it.cutL, i === lines.length - 1 && !!it.cutR, it.sl ?? null, it.sr ?? null);
+        const bp = new Path2D();
+        addBand(bp, x0, x1, y0, y1, (it.seed ^ Math.imul(i + 1, 0x9e3779b1)) >>> 0, i === 0, i === lines.length - 1, i === 0 && !!it.cutL, i === lines.length - 1 && !!it.cutR, it.sl ?? null, it.sr ?? null);
+        grp.path.addPath(bp);
         grp.n++;
-        grp.bands.push({ x0, x1, y0, y1, seed: (it.seed ^ Math.imul(i + 1, 0x7f4a7c15)) >>> 0 });
+        grp.bands.push({ path: bp, x0, x1, y0, y1, seed: (it.seed ^ Math.imul(i + 1, 0x7f4a7c15)) >>> 0 });
       });
     }
-    if (!groups.size) return;
+    if (!groups.size) { this._bb = null; return; }
+    let bx0 = 1e9, by0 = 1e9, bx1 = -1e9, by1 = -1e9;
+    for (const g of groups.values()) for (const b of g.bands) { bx0 = Math.min(bx0, b.x0); by0 = Math.min(by0, b.y0); bx1 = Math.max(bx1, b.x1); by1 = Math.max(by1, b.y1); }
+    const pad = 24;
+    this._bb = { x: Math.floor(bx0 - pad), y: Math.floor(by0 - pad), w: Math.ceil(bx1 - bx0 + 2 * pad), h: Math.ceil(by1 - by0 + 2 * pad) };
     const real = clamp((this.reader.s?.hlReal ?? 60) / 100, 0, 1);
     ctx.save();
     for (const g of groups.values()) {
@@ -490,7 +505,7 @@ export class Highlighter {
       ctx.globalAlpha = real ? a * (1 - 0.22 * real) : a;
       ctx.fillStyle = g.color;
       ctx.fill(g.path);
-      if (real) markerFx(ctx, g, a, real, dx, dy);
+      if (real) markerFx(ctx, g, a, real, dx, dy, this._bb);
     }
     ctx.restore();
   }

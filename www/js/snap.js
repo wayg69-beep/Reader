@@ -77,7 +77,7 @@ function pageCss(ver) {
   let out = '';
   for (const sh of document.styleSheets) {
     try {
-      for (const r of sh.cssRules) out += r.cssText + '\n';
+      for (const r of sh.cssRules) if (r.type !== 5) out += r.cssText + '\n';
     } catch {
       /* чужой лист */
     }
@@ -86,12 +86,51 @@ function pageCss(ver) {
   return out;
 }
 
+// Встроенные шрифты внутрь SVG-картинки: относительные адреса там не работают, поэтому кладём нужные начертания как data:-ссылки.
+const FACE_DATA = new Map(); // url → data:-ссылка (или null, пока грузится)
+let faceRules = null;
+function allFaces() {
+  if (faceRules) return faceRules;
+  faceRules = [];
+  for (const sh of document.styleSheets) {
+    try {
+      for (const r of sh.cssRules) {
+        if (r.type !== 5) continue;
+        const fam = r.style.getPropertyValue('font-family').replace(/["']/g, '').trim();
+        const m = /url\(["']?([^"')]+)["']?\)/.exec(r.style.getPropertyValue('src'));
+        if (m) faceRules.push({ fam, url: new URL(m[1], sh.href || location.href).href, rule: r });
+      }
+    } catch { /* чужой лист */ }
+  }
+  return faceRules;
+}
+/** '' — шрифт не встроенный; null — данные ещё грузятся (после загрузки будет перерисовка); иначе CSS с @font-face. */
+function fontCssFor(famStr, reader) {
+  const names = new Set(famStr.split(',').map((x) => x.replace(/["']/g, '').trim()));
+  const faces = allFaces().filter((f) => names.has(f.fam));
+  if (!faces.length) return '';
+  let pending = false;
+  let out = '';
+  for (const f of faces) {
+    const d = FACE_DATA.get(f.url);
+    if (d) {
+      out += `@font-face{font-family:"${f.fam}";src:url(${d}) format("woff");font-weight:${f.rule.style.getPropertyValue('font-weight')};font-style:${f.rule.style.getPropertyValue('font-style') || 'normal'}}`;
+    } else if (d === undefined) {
+      FACE_DATA.set(f.url, null);
+      fetch(f.url).then((r) => r.blob()).then((bl) => new Promise((res) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.readAsDataURL(bl); }))
+        .then((u) => { FACE_DATA.set(f.url, u); reader?._blockReady?.(); }).catch(() => FACE_DATA.set(f.url, ''));
+      pending = true;
+    } else pending = true;
+  }
+  return pending ? null : out;
+}
+
 // Самокалибровка: на каждом устройстве движок может класть текст внутри SVG-картинки на другой пиксель, чем
 // обычный (так рисуем основной текст, и он совпадает с живым). Рисуем пробную строку обоими способами и
 // сравниваем построчно — получаем сдвиг в физических пикселях.
 const dyCache = new Map();
-function svgDy(font, ls, lh, dpr) {
-  const key = [font, ls, lh, dpr].join('|');
+function svgDy(font, ls, lh, dpr, fcss = '') {
+  const key = [font, ls, lh, dpr, fcss ? 1 : 0].join('|');
   let pr = dyCache.get(key);
   if (pr) return pr;
   pr = new Promise((resolve) => {
@@ -103,7 +142,7 @@ function svgDy(font, ls, lh, dpr) {
       const h = 120;
       const css = `font:${font};letter-spacing:${ls};line-height:${lh || 'normal'};white-space:nowrap;position:absolute;left:10px;top:10px;color:#000;margin:0`;
       const esc = (t) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
-      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="${esc(css)}">${sample}</div></foreignObject></svg>`;
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}"><div xmlns="http://www.w3.org/1999/xhtml" style="${esc(css)}"><style>${fcss}</style>${sample}</div></foreignObject></svg>`;
       const img = new Image();
       img.onload = () => {
         try {
@@ -234,7 +273,10 @@ function hasFx(cs) {
 }
 
 function blockImage(reader, block, rect, dpr, fx, fy) {
-  if (/UF |Lora|Bitter|Roboto|Open Sans|Source Sans|Liberation Serif|Carlito|DejaVu Sans Mono|Comic Relief/.test(getComputedStyle(block).fontFamily)) return null; // встроенные и пользовательские шрифты в SVG не доедут
+  const famStr = getComputedStyle(block).fontFamily;
+  if (/UF /.test(famStr)) return null; // пользовательский шрифт в SVG не доедет
+  const fcss = fontCssFor(famStr, reader);
+  if (fcss === null) return null; // шрифт ещё готовится для SVG — пока рисуем обычным способом, потом перерисуем
   const key = [reader._styleVer || 0, dpr, Math.round(rect.width), Math.round(rect.height), Math.round(fx * 1000), Math.round(fy * 1000), block.outerHTML].join('|');
   const ent = blockImgs.get(key);
   if (ent) return ent.img || null;
@@ -257,7 +299,7 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
     }
     let parent = root;
     const css = document.createElement('style');
-    css.textContent = pageCss(reader._styleVer || 0);
+    css.textContent = pageCss(reader._styleVer || 0) + fcss;
     root.append(css);
     for (const el of chain) {
       const c = el.cloneNode(false);
@@ -274,7 +316,7 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
     const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${w * dpr}" height="${h * dpr}" viewBox="0 0 ${w} ${h}"><foreignObject x="0" y="0" width="${w}" height="${h}">${xhtml}</foreignObject></svg>`;
     const img = new Image();
     img.onload = async () => {
-      e.dy = await svgDy(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`, cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing, cs.lineHeight, dpr);
+      e.dy = await svgDy(`${cs.fontStyle} ${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`, cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing, cs.lineHeight, dpr, fcss);
       window.__svgDy = e.dy;
       e.img = img;
       e.pad = pad;
@@ -449,7 +491,7 @@ export function snapPage(reader, page, dpr) {
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
-    ctx.lineJoin = 'round';
+    ctx.lineJoin = 'miter';
     ctx.miterLimit = 4;
     if (st.shadow) {
       // как в CSS: тень общая для букв и обводки и лежит под ними. Рисуем форму далеко за холстом,
@@ -468,7 +510,7 @@ export function snapPage(reader, page, dpr) {
       t2.font = st.font;
       t2.letterSpacing = st.ls;
       t2.textBaseline = 'alphabetic';
-      t2.lineJoin = 'round';
+      t2.lineJoin = 'miter';
       t2.miterLimit = 4;
       t2.fillStyle = '#000';
       t2.strokeStyle = '#000';

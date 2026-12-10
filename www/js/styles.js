@@ -22,12 +22,12 @@ export function buildStyleCss(styles, s) {
     if (st.right > 0) own.push(`margin-right:${st.right}em`);
     // у заголовка высота строки — целое число пикселей: позиция текста не дробная и совпадает со снимком анимации
     if (st.lh > 0) own.push(def.id === 'title' ? `line-height:round(calc(${st.lh} * 1em), 1px)` : `line-height:${st.lh}`);
-    // Обводка — кольцом из теней (скругленные углы): родная -webkit-text-stroke у встроенных шрифтов даёт «шипы» на острых углах.
-    // Ширину и цвет кладём в переменные: по ним снимок для листания рисует то же самое.
     const ow = st.outline > 0 ? st.outline : 0;
     const oc = st.outlineColor || s.colorBg;
-    const sd = st.shadow > 0 ? { x: Math.max(1, st.shadow / 3), b: st.shadow, c: st.shadowColor || 'rgba(0,0,0,.55)' } : null;
-    if (ow) {
+    // у вариативных Lora/Bitter контуры букв перекрываются — родная обводка даёт «шипы» на острых углах; для них рисуем кольцом из теней
+    const ring = ow > 0 && /Lora|Bitter/.test(st.font || s.fontFamily || '');
+    if (ow && !ring) own.push(`-webkit-text-stroke:${ow * 2}px ${oc}`, 'paint-order:stroke fill');
+    if (ring) {
       const sh = [];
       for (const k of ow > 3 ? [1, 0.6, 0.3] : ow > 1.5 ? [1, 0.5] : [1]) {
         const rr = ow * k;
@@ -38,9 +38,9 @@ export function buildStyleCss(styles, s) {
         }
       }
       own.push(`--ow:${ow * 2}px`, `--oc:${oc}`, `text-shadow:${sh.join(',')}`);
-      if (sd) own.push(`filter:drop-shadow(${sd.x}px ${sd.x}px ${sd.b / 2}px ${sd.c})`);
-    } else if (sd) own.push(`text-shadow:${sd.x}px ${sd.x}px ${sd.b}px ${sd.c}`);
-    if (sd) own.push(`--shx:${sd.x}px`, `--shy:${sd.x}px`, `--shb:${sd.b}px`, `--shc:${sd.c}`);
+      if (st.shadow > 0) own.push(`filter:drop-shadow(${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow / 2}px ${st.shadowColor || 'rgba(0,0,0,.55)'})`);
+    } else if (st.shadow > 0) own.push(`text-shadow:${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow}px ${st.shadowColor || 'rgba(0,0,0,.55)'}`);
+    if (ring && st.shadow > 0) own.push(`--shx:${Math.max(1, st.shadow / 3)}px`, `--shy:${Math.max(1, st.shadow / 3)}px`, `--shb:${st.shadow}px`, `--shc:${st.shadowColor || 'rgba(0,0,0,.55)'}`);
     if (st.align) text.push(`text-align:${st.align}`);
     if (st.indent >= 0) text.push(`text-indent:${st.indent}em`);
     const decl = [...own, ...text];
