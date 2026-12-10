@@ -44,6 +44,14 @@ function blocksOnPage(blocks, base, x0, x1) {
 
 // ---- ascent браузера для шрифта: меряем самим движком вёрстки, а не canvas (на устройствах метрики расходятся)
 const ascCache = new Map();
+function fontReady(font) {
+  try {
+    if (!document.fonts?.check) return true;
+    if (document.fonts.check(font)) return true;
+    document.fonts.load(font).catch(() => {});
+    return false;
+  } catch { return true; }
+}
 function domAscent(font, ls, lh, sample) {
   const key = font + '|' + ls + '|' + lh + '|' + sample;
   let a = ascCache.get(key);
@@ -63,7 +71,8 @@ function domAscent(font, ls, lh, sample) {
   a = probe.getBoundingClientRect().bottom - rg.getBoundingClientRect().top;
   host.remove();
   if (!(a > 0)) a = null;
-  if (a != null) ascCache.set(key, a);
+  // пока шрифт не догрузился, метрики берутся у запасного — такое значение запоминать нельзя
+  if (a != null && fontReady(font)) ascCache.set(key, a);
   return a;
 }
 
@@ -185,6 +194,7 @@ function svgDy(font, ls, lh, dpr, fcss = '') {
     } catch { resolve(0); }
   });
   dyCache.set(key, pr);
+  if (!fontReady(font)) pr.then(() => dyCache.delete(key));
   return pr;
 }
 

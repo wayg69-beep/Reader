@@ -22,25 +22,8 @@ export function buildStyleCss(styles, s) {
     if (st.right > 0) own.push(`margin-right:${st.right}em`);
     // у заголовка высота строки — целое число пикселей: позиция текста не дробная и совпадает со снимком анимации
     if (st.lh > 0) own.push(def.id === 'title' ? `line-height:round(calc(${st.lh} * 1em), 1px)` : `line-height:${st.lh}`);
-    const ow = st.outline > 0 ? st.outline : 0;
-    const oc = st.outlineColor || s.colorBg;
-    // у вариативных Lora/Bitter контуры букв перекрываются — родная обводка даёт «шипы» на острых углах; для них рисуем кольцом из теней
-    const ring = ow > 0 && /Lora|Bitter/.test(st.font || s.fontFamily || '');
-    if (ow && !ring) own.push(`-webkit-text-stroke:${ow * 2}px ${oc}`, 'paint-order:stroke fill');
-    if (ring) {
-      const sh = [];
-      for (const k of ow > 3 ? [1, 0.6, 0.3] : ow > 1.5 ? [1, 0.5] : [1]) {
-        const rr = ow * k;
-        const n = Math.min(40, Math.max(10, Math.ceil((Math.PI * 2 * rr) / 1.1)));
-        for (let i = 0; i < n; i++) {
-          const an = (i / n) * Math.PI * 2;
-          sh.push(`${(Math.cos(an) * rr).toFixed(2)}px ${(Math.sin(an) * rr).toFixed(2)}px 0 ${oc}`);
-        }
-      }
-      own.push(`--ow:${ow * 2}px`, `--oc:${oc}`, `text-shadow:${sh.join(',')}`);
-      if (st.shadow > 0) own.push(`filter:drop-shadow(${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow / 2}px ${st.shadowColor || 'rgba(0,0,0,.55)'})`);
-    } else if (st.shadow > 0) own.push(`text-shadow:${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow}px ${st.shadowColor || 'rgba(0,0,0,.55)'}`);
-    if (ring && st.shadow > 0) own.push(`--shx:${Math.max(1, st.shadow / 3)}px`, `--shy:${Math.max(1, st.shadow / 3)}px`, `--shb:${st.shadow}px`, `--shc:${st.shadowColor || 'rgba(0,0,0,.55)'}`);
+    if (st.outline > 0) own.push(`-webkit-text-stroke:${st.outline * 2}px ${st.outlineColor || s.colorBg}`, 'paint-order:stroke fill');
+    if (st.shadow > 0) own.push(`text-shadow:${Math.max(1, st.shadow / 3)}px ${Math.max(1, st.shadow / 3)}px ${st.shadow}px ${st.shadowColor || 'rgba(0,0,0,.55)'}`);
     if (st.align) text.push(`text-align:${st.align}`);
     if (st.indent >= 0) text.push(`text-indent:${st.indent}em`);
     const decl = [...own, ...text];
