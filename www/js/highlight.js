@@ -420,7 +420,8 @@ export class Highlighter {
         c.width = w;
         c.height = h;
       }
-      c.style.cssText = `left:${vr.left - sr.left - P}px;top:${vr.top - sr.top - P}px;width:${vr.width + 2 * P}px;height:${vr.height + 2 * P}px`;
+      const bm = this.reader.s?.hlBlend || 'normal';
+      c.style.cssText = `left:${vr.left - sr.left - P}px;top:${vr.top - sr.top - P}px;width:${vr.width + 2 * P}px;height:${vr.height + 2 * P}px${bm === 'normal' ? '' : `;mix-blend-mode:${bm}`}`;
     }
     const fr = r.flow.getBoundingClientRect();
     const pages = r.s?.mode !== 'scroll';
@@ -455,6 +456,8 @@ export class Highlighter {
       this.drawInto(tc, mode, dx, dy, W, H, list, false);
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
+      const bm = this.reader.s?.hlBlend || 'normal';
+      if (bm !== 'normal') ctx.globalCompositeOperation = bm;
       ctx.drawImage(tmp, 0, 0);
       ctx.restore();
       return;
