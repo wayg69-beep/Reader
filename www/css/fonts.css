@@ -1,0 +1,25 @@
+/* Встроенные шрифты (латиница + кириллица), чтобы выбор шрифта и толщины работал на любом устройстве. */
+@font-face { font-family: "Lora"; src: url(../fonts/Lora.woff) format("woff"); font-weight: 400 700; font-style: normal; font-display: block; }
+@font-face { font-family: "Lora"; src: url(../fonts/Lora-Italic.woff) format("woff"); font-weight: 400 700; font-style: italic; font-display: block; }
+@font-face { font-family: "Bitter"; src: url(../fonts/Bitter.woff) format("woff"); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Bitter"; src: url(../fonts/Bitter-Italic.woff) format("woff"); font-weight: 100 900; font-style: italic; font-display: block; }
+@font-face { font-family: "Roboto"; src: url(../fonts/Roboto.woff) format("woff"); font-weight: 100 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Roboto"; src: url(../fonts/Roboto-Italic.woff) format("woff"); font-weight: 100 900; font-style: italic; font-display: block; }
+@font-face { font-family: "Open Sans"; src: url(../fonts/OpenSans.woff) format("woff"); font-weight: 300 800; font-style: normal; font-display: block; }
+@font-face { font-family: "Open Sans"; src: url(../fonts/OpenSans-Italic.woff) format("woff"); font-weight: 300 800; font-style: italic; font-display: block; }
+@font-face { font-family: "Source Sans 3"; src: url(../fonts/SourceSans3.woff) format("woff"); font-weight: 200 900; font-style: normal; font-display: block; }
+@font-face { font-family: "Source Sans 3"; src: url(../fonts/SourceSans3-Italic.woff) format("woff"); font-weight: 200 900; font-style: italic; font-display: block; }
+@font-face { font-family: "Liberation Serif"; src: url(../fonts/LibSerif-Regular.woff) format("woff"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Liberation Serif"; src: url(../fonts/LibSerif-Bold.woff) format("woff"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "Liberation Serif"; src: url(../fonts/LibSerif-Italic.woff) format("woff"); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: "Liberation Serif"; src: url(../fonts/LibSerif-BoldItalic.woff) format("woff"); font-weight: 700; font-style: italic; font-display: block; }
+@font-face { font-family: "Carlito"; src: url(../fonts/Carlito-Regular.woff) format("woff"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Carlito"; src: url(../fonts/Carlito-Bold.woff) format("woff"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "Carlito"; src: url(../fonts/Carlito-Italic.woff) format("woff"); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: "Carlito"; src: url(../fonts/Carlito-BoldItalic.woff) format("woff"); font-weight: 700; font-style: italic; font-display: block; }
+@font-face { font-family: "DejaVu Sans Mono"; src: url(../fonts/DejaVuMono-Regular.woff) format("woff"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "DejaVu Sans Mono"; src: url(../fonts/DejaVuMono-Bold.woff) format("woff"); font-weight: 700; font-style: normal; font-display: block; }
+@font-face { font-family: "DejaVu Sans Mono"; src: url(../fonts/DejaVuMono-Italic.woff) format("woff"); font-weight: 400; font-style: italic; font-display: block; }
+@font-face { font-family: "DejaVu Sans Mono"; src: url(../fonts/DejaVuMono-BoldItalic.woff) format("woff"); font-weight: 700; font-style: italic; font-display: block; }
+@font-face { font-family: "Comic Relief"; src: url(../fonts/ComicRelief-Regular.woff) format("woff"); font-weight: 400; font-style: normal; font-display: block; }
+@font-face { font-family: "Comic Relief"; src: url(../fonts/ComicRelief-Bold.woff) format("woff"); font-weight: 700; font-style: normal; font-display: block; }
