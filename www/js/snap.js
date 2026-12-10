@@ -228,8 +228,9 @@ export function ulMetrics(st, dpr, onReady) {
   return null;
 }
 
+const strokeOf = (cs) => parseFloat(cs.getPropertyValue('--ow')) || parseFloat(cs.webkitTextStrokeWidth) || 0;
 function hasFx(cs) {
-  return parseFloat(cs.webkitTextStrokeWidth) > 0 || (cs.textShadow && cs.textShadow !== 'none');
+  return strokeOf(cs) > 0 || !!cs.getPropertyValue('--shc') || (cs.textShadow && cs.textShadow !== 'none');
 }
 
 function blockImage(reader, block, rect, dpr, fx, fy) {
@@ -242,7 +243,7 @@ function blockImage(reader, block, rect, dpr, fx, fy) {
   if (blockImgs.size > 80) blockImgs.delete(blockImgs.keys().next().value);
   try {
     const cs = getComputedStyle(block);
-    const sw = parseFloat(cs.webkitTextStrokeWidth) || 0;
+    const sw = strokeOf(cs);
     const pad = Math.ceil(Math.max(24, sw + 40));
     const W = Math.ceil(rect.width);
     const Hh = Math.ceil(rect.height);
@@ -396,9 +397,11 @@ export function snapPage(reader, page, dpr) {
       const v = parseFloat(getComputedStyle(e).opacity);
       if (!Number.isNaN(v)) op *= v;
     }
-    const sw = parseFloat(cs.webkitTextStrokeWidth) || 0;
+    const sw = strokeOf(cs);
     let shadow = null;
-    if (cs.textShadow && cs.textShadow !== 'none') {
+    if (cs.getPropertyValue('--shc')) {
+      shadow = { c: cs.getPropertyValue('--shc').trim(), x: parseFloat(cs.getPropertyValue('--shx')) || 0, y: parseFloat(cs.getPropertyValue('--shy')) || 0, b: parseFloat(cs.getPropertyValue('--shb')) || 0 };
+    } else if (cs.textShadow && cs.textShadow !== 'none') {
       const m = /^(.*?)\s+(-?[\d.]+)px\s+(-?[\d.]+)px(?:\s+(-?[\d.]+)px)?/.exec(cs.textShadow);
       if (m) shadow = { c: m[1], x: +m[2], y: +m[3], b: +(m[4] || 0) };
     }
@@ -408,7 +411,7 @@ export function snapPage(reader, page, dpr) {
       ls: cs.letterSpacing === 'normal' ? '0px' : cs.letterSpacing,
       op,
       sw,
-      sc: cs.webkitTextStrokeColor,
+      sc: cs.getPropertyValue('--oc').trim() || cs.webkitTextStrokeColor,
       shadow,
       ...decoOf(el, flow, cs),
       lh: cs.lineHeight,
@@ -446,7 +449,7 @@ export function snapPage(reader, page, dpr) {
     ctx.font = st.font;
     ctx.letterSpacing = st.ls;
     ctx.globalAlpha = st.op;
-    ctx.lineJoin = 'miter';
+    ctx.lineJoin = 'round';
     ctx.miterLimit = 4;
     if (st.shadow) {
       // как в CSS: тень общая для букв и обводки и лежит под ними. Рисуем форму далеко за холстом,
@@ -465,7 +468,7 @@ export function snapPage(reader, page, dpr) {
       t2.font = st.font;
       t2.letterSpacing = st.ls;
       t2.textBaseline = 'alphabetic';
-      t2.lineJoin = 'miter';
+      t2.lineJoin = 'round';
       t2.miterLimit = 4;
       t2.fillStyle = '#000';
       t2.strokeStyle = '#000';
