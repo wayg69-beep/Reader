@@ -2,7 +2,7 @@
 import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffsetIn } from './util.js';
 import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
-import { snapPage, canSnap, texLoad, texBlend, texSize } from './snap.js';
+import { snapPage, canSnap, texLoad, texBlend, texSize, texBake } from './snap.js';
 import { texInfo } from './textures.js';
 import { Highlighter } from './highlight.js';
 import { PageCounter } from './pagecount.js';
@@ -82,7 +82,7 @@ export class Reader {
   _applyTexture() {
     const s = this.s, r = this.root.style;
     const info = texInfo(s.texture);
-    if (!info) { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; this._texEl?.remove(); this._texEl = null; return; }
+    if (!info) { r.removeProperty('background-image'); r.removeProperty('background-blend-mode'); this._texKey = ''; this._texBaked = null; this._texSeq = (this._texSeq || 0) + 1; this._texEl?.remove(); this._texEl = null; return; }
     const own = s.texMode === 'color' ? `rgb(${info[3].join(',')})` : s.colorBg;
     const key = [s.texture, s.texMode, s.texAlpha, s.texScale, own, s.texOver ? 1 : 0].join('|');
     const e = texLoad(s.texture, s.texMode);
@@ -114,11 +114,23 @@ export class Reader {
     }
     this._texEl?.remove();
     this._texEl = null;
-    const cover = `color-mix(in srgb, ${own} ${100 - a}%, transparent)`;
-    r.setProperty('background-image', `linear-gradient(${cover}, ${cover}), url(${e.url})`);
-    r.setProperty('background-blend-mode', `normal, ${bm}`);
-    r.setProperty('background-size', `auto, ${sz}px ${sz}px`);
-    r.setProperty('background-position', '0 0, 0 0');
+    // запекаем цвет + текстуру в готовую плитку: живая страница и снимок получают обычную картинку без mix/blend-режимов
+    const bk = texBake(s, e, own);
+    const seq = (this._texSeq = (this._texSeq || 0) + 1);
+    bk.cv.toBlob((bl) => {
+      if (seq !== this._texSeq || !bl) return;
+      const url = URL.createObjectURL(bl);
+      if (this._texUrl) URL.revokeObjectURL(this._texUrl);
+      this._texUrl = url;
+      this._texBaked = { key, cv: bk.cv, css: bk.css };
+      r.setProperty('background-image', `url(${url})`);
+      r.removeProperty('background-blend-mode');
+      r.setProperty('background-size', `${bk.css}px ${bk.css}px`);
+      r.setProperty('background-position', '0 0');
+      this._styleVer = (this._styleVer || 0) + 1;
+      this._dropPre();
+      this._snaps?.clear();
+    }, 'image/png');
   }
 
   _applyStyle() {
@@ -820,7 +832,7 @@ export class Reader {
       this._fx = null;
       c.render(1);
       this._traceEnd('доиграла до конца');
-      requestAnimationFrame(() => requestAnimationFrame(() => c.hide()));
+      requestAnimationFrame(() => requestAnimationFrame(() => { c.hide(); this.root.classList.remove('flipping'); }));
     };
     // время идёт по кадрам, а не по часам: если главный поток «встал» (тяжёлая страница — картинка, много ссылок),
     // анимация продолжится с того же места, а не перескочит сразу в конец
@@ -844,7 +856,9 @@ export class Reader {
       this._fx = null;
       this._traceEnd('ОБОРВАНА', (new Error().stack || '').split('\n').slice(2, 5).map((l) => l.trim().replace(/\(?https?:\/\/[^/]+\//, '(')).join(' | '));
       c.hide();
+      this.root.classList.remove('flipping');
     };
+    this.root.classList.add('flipping'); // слой текстуры поверх текста на время листания прячем (в снимке она уже есть)
     raf = requestAnimationFrame(tick);
   }
 

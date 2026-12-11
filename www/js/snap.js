@@ -114,9 +114,9 @@ function allFaces() {
   return faceRules;
 }
 /** '' — шрифт не встроенный; null — данные ещё грузятся (после загрузки будет перерисовка); иначе CSS с @font-face. */
-function fontCssFor(famStr, reader) {
+function fontCssFor(famStr, reader, needItalic = true) {
   const names = new Set(famStr.split(',').map((x) => x.replace(/["']/g, '').trim()));
-  const faces = allFaces().filter((f) => names.has(f.fam));
+  const faces = allFaces().filter((f) => names.has(f.fam) && (needItalic || f.rule.style.getPropertyValue('font-style') !== 'italic'));
   if (!faces.length) return '';
   let pending = false;
   let out = '';
@@ -285,7 +285,8 @@ function hasFx(cs) {
 function blockImage(reader, block, rect, dpr, fx, fy) {
   const famStr = getComputedStyle(block).fontFamily;
   if (/UF /.test(famStr)) return null; // пользовательский шрифт в SVG не доедет
-  const fcss = fontCssFor(famStr, reader);
+  const bcs = getComputedStyle(block);
+  const fcss = fontCssFor(famStr, reader, bcs.fontStyle === 'italic' || !!block.querySelector('i,em,cite,var,dfn,address'));
   if (fcss === null) return null; // шрифт ещё готовится для SVG — пока рисуем обычным способом, потом перерисуем
   const key = [reader._styleVer || 0, dpr, Math.round(rect.width), Math.round(rect.height), Math.round(fx * 1000), Math.round(fy * 1000), block.outerHTML].join('|');
   const ent = blockImgs.get(key);
@@ -390,10 +391,41 @@ export function texBlend(st, bgCss) {
 export function texSize(st, img) {
   return (img.width / (window.devicePixelRatio || 1)) * (st.texScale || 100) / 100;
 }
+/** Текстура + цвет фона заранее «запекаются» в одну плитку нужного размера в пикселях экрана: потом это обычная картинка без режимов наложения. */
+export function texBake(st, e, base) {
+  const dpr = window.devicePixelRatio || 1;
+  const css = texSize(st, e.img);
+  const dev = Math.min(2048, Math.max(64, Math.round(css * dpr)));
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = dev;
+  const c = cv.getContext('2d');
+  c.fillStyle = base;
+  c.fillRect(0, 0, dev, dev);
+  const pat = c.createPattern(e.img, 'repeat'); // repeat даёт бесшовный стык на границе плитки при масштабировании
+  pat.setTransform(new DOMMatrix().scale(dev / e.img.width));
+  c.globalAlpha = Math.max(0, Math.min(100, st.texAlpha ?? 100)) / 100;
+  const bm = texBlend(st, base);
+  if (bm !== 'normal') c.globalCompositeOperation = bm;
+  c.fillStyle = pat;
+  c.fillRect(0, 0, dev, dev);
+  return { cv, css };
+}
+
 function texFill(ctx, reader, sr, SW, SH, bgCss, over = false) {
   const st = reader.s;
   if (!st || !st.texture || st.texture === 'none') return;
   if (!!st.texOver !== over) return; // texOver: текстура ложится поверх текста, а не под него
+  if (!over) {
+    // быстрый путь: готовая запечённая плитка (обычная заливка узором без режимов наложения)
+    const t = reader._texBaked;
+    if (!t || t.key !== reader._texKey) return;
+    const rr0 = reader.root.getBoundingClientRect();
+    const pt = ctx.createPattern(t.cv, 'repeat');
+    pt.setTransform(new DOMMatrix().translate(rr0.left - sr.left, rr0.top - sr.top).scale(t.css / t.cv.width));
+    ctx.fillStyle = pt;
+    ctx.fillRect(0, 0, SW, SH);
+    return;
+  }
   const e = texLoad(st.texture, st.texMode);
   if (!e.ok || e.none) return;
   const rr = over ? sr : reader.root.getBoundingClientRect();
