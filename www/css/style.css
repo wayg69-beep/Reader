@@ -602,3 +602,5 @@ html[data-swap="1"] #topbar #b-toc { order: 5; }
 .folder-row { display: flex; align-items: center; gap: 8px; margin: 8px 0; }
 .folder-row .folder-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; overflow: hidden; }
 .folder-row .folder-name b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+#reader.flipping #texover { visibility: hidden; }
