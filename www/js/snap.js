@@ -665,6 +665,7 @@ export function snapPage(reader, page, dpr) {
         const x0 = Math.floor(ax * dpr) / dpr;
         const y0 = Math.floor(ay * dpr) / dpr;
         const img = blockImage(reader, b, rr[0], dpr, ax - x0, ay - y0);
+        if (!img) cv._fb = true; // заголовок пока нарисован запасным способом — снимок надо пересобрать, когда картинка будет готова
         if (img) {
           const ent = [...blockImgs.values()].find((v) => v.img === img);
           const pad = ent?.pad ?? 24;

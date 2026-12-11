@@ -750,7 +750,8 @@ export class Reader {
     clearTimeout(this._blkTimer);
     this._blkTimer = setTimeout(() => {
       if (this._fx) return this._blockReady();
-      this._snaps?.clear();
+      // пересобираем только снимки, где заголовок рисовался запасным способом; остальные годны
+      if (this._snaps) for (const [k, v] of [...this._snaps]) if (v._fb) this._snaps.delete(k);
       this._prefetchSnaps();
     }, 30);
   }
