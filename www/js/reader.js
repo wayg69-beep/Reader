@@ -88,7 +88,6 @@ export class Reader {
     const e = texLoad(s.texture, s.texMode);
     if (!e.ok) e.cbs.push(() => {
       this._applyTexture();
-    if (this._hlReal !== s.hlReal + '|' + s.hlBlend) { this._hlReal = s.hlReal + '|' + s.hlBlend; this.hl?.touch?.(); this.hl?.paint?.(); }
       this._styleVer = (this._styleVer || 0) + 1;
       this._dropPre();
       this._snaps?.clear();
@@ -130,6 +129,13 @@ export class Reader {
     const fg = s.colorText;
     r.setProperty('--bg', s.colorBg);
     this._applyTexture();
+    // режим наложения и «реализм» выделений: слои-холсты и снимки страниц для листания надо обновить сразу
+    // (раньше эта проверка по ошибке лежала внутри колбэка загрузки текстуры и без текстуры не срабатывала)
+    const hlKey = s.hlReal + '|' + s.hlBlend;
+    if (this._hlReal !== hlKey) {
+      this._hlReal = hlKey;
+      this.hl?.touch?.(); // сбрасывает снимки страниц и планирует перерисовку слоёв
+    }
     r.setProperty('--fg', fg);
     r.setProperty('--fgc', s.textOpacity < 100 ? `color-mix(in srgb, ${fg} ${s.textOpacity}%, transparent)` : fg);
     r.setProperty('--link', s.colorLink);
