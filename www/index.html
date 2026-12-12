@@ -41,6 +41,7 @@
     <symbol id="i-chev" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></symbol>
     <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></symbol>
     <symbol id="i-marker" viewBox="0 0 24 24"><path d="M14.5 3.5l6 6-9 9-6-6zM5.5 12.5l-2 8 8-2M12 8l4 4M14 21h7"/></symbol>
+    <symbol id="i-doodle" viewBox="0 0 24 24"><path d="M12 20.5C5 15.5 3 12.5 3 9.2 3 6.6 5 5 7.2 5c2 0 3.5 1.2 4.8 3 1.300-1.800 2.800-3 4.800-3C19 5 21 6.600 21 9.200c0 1.800-.8 3.400-2.500 5.300"/><path d="M17 18l3.500-3.500 1.500 1.500L18.500 19.500 16.500 20z"/></symbol>
     <symbol id="i-eraser" viewBox="0 0 24 24"><path d="M7 21h13M4.5 15.5l9.2-9.2a2 2 0 012.8 0l3.2 3.2a2 2 0 010 2.8L11.5 20H8.4l-3.9-3.9a1 1 0 010-.6zM8.5 11.5l6 6"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
   </defs>
@@ -138,6 +139,55 @@
         <button class="icon-btn hl-yes" id="hl-done" aria-label="Готово"><svg class="ic"><use href="#i-check"/></svg></button>
       </div>
     </div>
+    <div class="hlbar ddbar" id="ddbar" hidden>
+      <div class="hl-fold-target seg dd-kinds" id="dd-kinds" role="group" aria-label="Что рисовать">
+        <button type="button" data-kind="stamp" aria-pressed="true">Значки</button>
+        <button type="button" data-kind="ring" aria-pressed="false">Обводка</button>
+        <button type="button" data-kind="ul" aria-pressed="false">Линии</button>
+      </div>
+      <div class="hl-fold-target dd-shapes" id="dd-shapes"></div>
+      <div class="hl-fold-target dd-sw" id="dd-sw"></div>
+      <div class="hl-fold-target" id="dd-color"></div>
+      <div class="hl-fold-target hl-row dd-size-row">
+        <span class="hl-lab">Размер</span>
+        <input id="dd-size" type="range" min="8" max="60" step="1" value="26" aria-label="Размер значка">
+        <output id="dd-size-val"></output>
+      </div>
+      <div class="hl-fold-target hl-row dd-wid-row">
+        <span class="hl-lab">Толщина</span>
+        <input id="dd-wid" type="range" min="5" max="30" step="1" value="10" aria-label="Толщина линии">
+        <output id="dd-wid-val"></output>
+      </div>
+      <div class="hl-fold-target hl-row">
+        <span class="hl-lab">Непрозр.</span>
+        <input id="dd-alpha" type="range" min="15" max="100" step="1" value="92" aria-label="Непрозрачность">
+        <output id="dd-alpha-val"></output>
+      </div>
+      <label class="hl-fold-target hl-row dd-blend-row">
+        <span class="hl-lab">Наложение</span>
+        <select id="dd-blend" aria-label="Режим наложения пометок">
+          <option value="normal">Обычное</option>
+          <option value="multiply">Умножение</option>
+          <option value="darken">Затемнение</option>
+          <option value="overlay">Перекрытие</option>
+          <option value="soft-light">Мягкий свет</option>
+          <option value="hard-light">Жёсткий свет</option>
+          <option value="screen">Осветление</option>
+          <option value="color">Цвет</option>
+          <option value="difference">Разница</option>
+        </select>
+      </label>
+      <div class="hl-actions">
+        <button class="icon-btn" id="dd-fold" aria-label="Свернуть панель"><svg class="ic"><use href="#i-down"/></svg></button>
+        <button class="icon-btn" id="dd-undo" aria-label="Отменить последнюю пометку" disabled><svg class="ic"><use href="#i-undo"/></svg></button>
+        <button class="icon-btn" id="dd-erase" aria-label="Ластик: стереть пометку" aria-pressed="false"><svg class="ic"><use href="#i-eraser"/></svg></button>
+        <button class="icon-btn" id="dd-prev" aria-label="Страница назад"><svg class="ic"><use href="#i-back"/></svg></button>
+        <button class="icon-btn" id="dd-next" aria-label="Страница вперёд"><svg class="ic"><use href="#i-chev"/></svg></button>
+        <span class="grow"></span>
+        <button class="icon-btn hl-no" id="dd-cancel" aria-label="Отмена"><svg class="ic"><use href="#i-close"/></svg></button>
+        <button class="icon-btn hl-yes" id="dd-done" aria-label="Готово"><svg class="ic"><use href="#i-check"/></svg></button>
+      </div>
+    </div>
     <div class="seek">
       <span id="seek-label">0%</span>
       <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Положение в книге">
@@ -148,6 +198,7 @@
       <button class="icon-btn" id="b-profile" aria-label="Сменить профиль (день/ночь)"><svg class="ic"><use href="#i-sun"/></svg></button>
       <button class="icon-btn" id="b-addbm" aria-label="Закладка на этой странице"><svg class="ic"><use href="#i-bookmark"/></svg></button>
       <button class="icon-btn" id="b-hl" aria-label="Выделение текста маркером"><svg class="ic"><use href="#i-marker"/></svg></button>
+      <button class="icon-btn" id="b-dd" aria-label="Пометки от руки: сердечки, подчёркивания, обводки"><svg class="ic"><use href="#i-doodle"/></svg></button>
       <button class="icon-btn" id="b-full" aria-label="Во весь экран" hidden><svg class="ic"><use href="#i-full"/></svg></button>
       <button class="icon-btn" id="b-nextch" aria-label="Следующая глава"><svg class="ic"><use href="#i-next"/></svg></button>
     </div>
