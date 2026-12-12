@@ -6,6 +6,7 @@ import { diag } from './diag.js';
 import { snapPage, canSnap, texLoad, texBlend, texSize, texBake } from './snap.js';
 import { texInfo } from './textures.js';
 import { Highlighter } from './highlight.js';
+import { Doodler } from './doodle.js';
 import { PageCounter } from './pagecount.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -62,6 +63,7 @@ export class Reader {
     document.fonts?.addEventListener?.('loadingdone', () => { if (this.book) this._relayoutLater(); });
     this.selecting = false; // идёт выделение маркером: тапы и жесты отключены
     this.hl = new Highlighter(this);
+    this.dd = new Doodler(this); // пометки от руки: значки, подчёркивания, обводки
     this.pc = new PageCounter(this); // нумерация страниц всей книги
     this._bind();
   }
@@ -152,6 +154,7 @@ export class Reader {
     const hlKey = s.hlReal + '|' + s.hlBlend;
     if (this._hlReal !== hlKey) {
       this._hlReal = hlKey;
+      this.dd?.touch?.();
       this.hl?.touch?.(); // сбрасывает снимки страниц и планирует перерисовку слоёв
     }
     r.setProperty('--fg', fg);
@@ -193,8 +196,9 @@ export class Reader {
   }
 
   // ------------------------------------------------------------------- загрузка --
-  async open(book, pos, highlights) {
+  async open(book, pos, highlights, doodles) {
     this.close();
+    this.dd.setItems(doodles || []);
     this.hl.setItems(highlights); // тот же массив, что и в записи книги: изменения сохраняются вместе с ней
     this.book = book;
     this.history = [];
@@ -220,6 +224,7 @@ export class Reader {
     this._dropCover();
     this._dropPre();
     this.hl?.detach();
+    this.dd?.detach();
     this.pc?.stop();
     this.flow.innerHTML = '';
     this.blocks = [];
@@ -448,6 +453,7 @@ export class Reader {
   }
 
   _paginate() {
+    this.dd?.invalidate();
     this.hl?.invalidate(); // вёрстка изменилась — строки выделений считаем заново
     this._detachTail();
     if (this.lead && (this.cols !== 2 || this.s.mode === 'scroll')) {
@@ -800,7 +806,7 @@ export class Reader {
     const sr = this.stage.getBoundingClientRect();
     const vr = this.viewport.getBoundingClientRect();
     return [
-      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1, this.hl?.ver || 0, this.lead, this.tailEl ? 1 : 0,
+      ch ?? this.ch, page, this.pw, this.H, this.step, this.cols, this._styleVer || 0, window.devicePixelRatio || 1, this.hl?.ver || 0, this.dd?.ver || 0, this.lead, this.tailEl ? 1 : 0,
       Math.round((vr.left - sr.left) * 100), Math.round((vr.top - sr.top) * 100), Math.round(sr.width * 100), Math.round(sr.height * 100),
     ].join('|');
   }
@@ -1129,6 +1135,7 @@ export class Reader {
 
   _changed(immediate) {
     this.hl?.schedule();
+    this.dd?.schedule();
     this._updateStatus();
     this.cb.page();
     // во время листания снимки соседних страниц собираем уже после него (run в _prefetchSnaps ждёт конца анимации)

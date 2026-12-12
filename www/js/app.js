@@ -8,6 +8,7 @@ import { createSettingsUI } from './settings-ui.js';
 import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
+import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 
 // ============================================================ состояние =====
 const state = { rec: null, book: null, menu: false, wake: null };
@@ -680,6 +681,7 @@ async function startReading(rec, book) {
   rec.lastOpen = Date.now();
   rec.bookmarks ||= [];
   rec.highlights ||= [];
+  rec.doodles ||= [];
   library.save(rec).catch(() => {});
   $('#library').hidden = true;
   readerEl.hidden = false;
@@ -691,7 +693,8 @@ async function startReading(rec, book) {
   pushLayer(closeReader, 'reader');
   if (cfg.g.autoFull) setFullscreen(true);
   currentBrightness().then((v) => (brightCache = v));
-  await reader.open(book, rec.pos, rec.highlights);
+  reader.dd.blend = ddStyle.blend;
+  await reader.open(book, rec.pos, rec.highlights, rec.doodles);
   updateWakeLock();
 }
 
@@ -1204,7 +1207,7 @@ function syncHlUi() {
 }
 
 function openHl(editId = null) {
-  if (!state.rec || !reader.book || hl.on) return;
+  if (!state.rec || !reader.book || hl.on || dd.on) return;
   // правка существующего: берём его вид, а сохранённый «обычный» вид маркера не трогаем
   hl.prev = null;
   if (editId) {
@@ -1295,6 +1298,162 @@ $('#hl-alpha').addEventListener('input', (e) => {
   hlStyle.alpha = Number(e.target.value);
   reader.hl.setStyle({ alpha: hlStyle.alpha });
   syncHlUi();
+});
+
+
+// ---- пометки от руки: значки, подчёркивания, обводки
+const DD_COLORS = ['#ff5d8f', '#e63946', '#ff9f1c', '#ffd166', '#2a9d8f', '#4d96ff', '#9b5de5', '#1d1d1f', '#ffffff'];
+const ddStyle = { kind: 'stamp', shapes: { stamp: 'heart', ring: 'oval', ul: 'wave' }, color: '#ff5d8f', alpha: 92, size: 26, width: 10, blend: 'normal', ...prefs.get('dd', {}) };
+const dd = { on: false, layer: false };
+const DD_LISTS = { stamp: STAMPS, ring: RINGS, ul: UNDERLINES };
+
+function ddShape() {
+  return ddStyle.shapes[ddStyle.kind] || DD_LISTS[ddStyle.kind][0][0];
+}
+
+function ddPush() {
+  reader.dd.setStyle({ kind: ddStyle.kind, shape: ddShape(), color: ddStyle.color, alpha: ddStyle.alpha, size: ddStyle.size / 10, width: ddStyle.width / 10 });
+}
+
+function ddRenderShapes() {
+  const box = $('#dd-shapes');
+  box.replaceChildren();
+  for (const [id, name] of DD_LISTS[ddStyle.kind]) {
+    const b = el('button', { type: 'button', title: name, 'aria-label': name, 'aria-pressed': String(id === ddShape()) });
+    const cv = document.createElement('canvas');
+    b.append(cv);
+    b.addEventListener('click', () => {
+      ddStyle.shapes[ddStyle.kind] = id;
+      ddPush();
+      syncDdUi();
+    });
+    box.append(b);
+    drawPreview(cv, ddStyle.kind, id, ddStyle.color === '#ffffff' ? '#b8b2a6' : ddStyle.color, 11);
+  }
+}
+
+function syncDdUi() {
+  const bar = $('#ddbar');
+  bar.dataset.kind = ddStyle.kind;
+  for (const b of $('#dd-kinds').children) b.setAttribute('aria-pressed', String(b.dataset.kind === ddStyle.kind));
+  ddRenderShapes();
+  for (const b of $('#dd-sw').children) b.setAttribute('aria-pressed', String(b.dataset.c === ddStyle.color));
+  const sl = (id, v, min, max, txt) => {
+    const a = $('#' + id);
+    a.value = v;
+    a.style.setProperty('--p', ((v - min) / (max - min)) * 100 + '%');
+    $('#' + id + '-val').textContent = txt;
+  };
+  sl('dd-size', ddStyle.size, 8, 60, (ddStyle.size / 10).toFixed(1) + ' em');
+  sl('dd-wid', ddStyle.width, 5, 30, '×' + (ddStyle.width / 10).toFixed(1));
+  sl('dd-alpha', ddStyle.alpha, 15, 100, ddStyle.alpha + '%');
+  $('#dd-blend').value = ddStyle.blend;
+  $('#dd-undo').disabled = !reader.dd.canUndo();
+  $('#dd-erase').setAttribute('aria-pressed', String(reader.dd.tool === 'erase'));
+}
+
+function openDd() {
+  if (!state.rec || !reader.book || dd.on || hl.on) return;
+  closeFind();
+  panels.left?.close();
+  panels.right?.close();
+  $('#note').hidden = true;
+  dd.on = true;
+  readerEl.classList.add('hlmode');
+  $('#ddbar').hidden = false;
+  $('#ddbar').classList.remove('folded');
+  readerEl.classList.remove('hl-hidden');
+  setMenu(true);
+  $('#dd-sw').replaceChildren(...DD_COLORS.map((c) => {
+    const b = el('button', { type: 'button', 'aria-label': c, style: `background:${c}` });
+    b.dataset.c = c;
+    b.addEventListener('click', () => {
+      ddStyle.color = c;
+      ddPush();
+      syncDdUi();
+      ddColorField();
+    });
+    return b;
+  }));
+  ddColorField();
+  reader.dd.setBlend(ddStyle.blend);
+  reader.dd.start({}, syncDdUi);
+  ddPush();
+  syncDdUi();
+  if (!dd.layer) {
+    dd.layer = true;
+    pushLayer(() => {
+      dd.layer = false;
+      finishDd(false);
+    }, 'dd');
+  }
+}
+
+function ddColorField() {
+  $('#dd-color').replaceChildren(
+    colorField({
+      label: 'Цвет', value: ddStyle.color, memKey: 'dd-color', fallback: '#ff5d8f',
+      onChange: (hex) => {
+        ddStyle.color = hex;
+        ddPush();
+        for (const b of $('#dd-sw').children) b.setAttribute('aria-pressed', String(b.dataset.c === hex));
+        ddRenderShapes();
+      },
+    }),
+  );
+}
+
+function finishDd(save) {
+  if (!dd.on) return;
+  dd.on = false;
+  let changed = false;
+  if (save) {
+    ({ changed } = reader.dd.commit());
+    if (changed) library.save(state.rec).catch(() => {});
+  } else reader.dd.cancel();
+  prefs.set('dd', ddStyle);
+  readerEl.classList.remove('hlmode', 'hl-hidden');
+  $('#ddbar').hidden = true;
+  $('#dd-color').replaceChildren();
+  if (dd.layer) {
+    dd.layer = false;
+    const i = layers.findIndex((l) => l.kind === 'dd');
+    if (i === layers.length - 1) closeTopLayer();
+    else if (i >= 0) layers.splice(i, 1);
+  }
+  setMenu(false);
+  if (save) toast(changed ? 'Пометки сохранены' : 'Ничего не изменено');
+}
+
+$('#b-dd').addEventListener('click', () => openDd());
+$('#dd-done').addEventListener('click', () => finishDd(true));
+$('#dd-cancel').addEventListener('click', () => finishDd(false));
+$('#dd-undo').addEventListener('click', () => reader.dd.undo());
+$('#dd-erase').addEventListener('click', () => {
+  reader.dd.setTool(reader.dd.tool === 'erase' ? 'draw' : 'erase');
+  syncDdUi();
+});
+$('#dd-prev').addEventListener('click', () => reader.prev());
+$('#dd-next').addEventListener('click', () => reader.next());
+$('#dd-fold').addEventListener('click', () => readerEl.classList.toggle('hl-hidden', $('#ddbar').classList.toggle('folded')));
+for (const b of $('#dd-kinds').children) {
+  b.addEventListener('click', () => {
+    ddStyle.kind = b.dataset.kind;
+    reader.dd.setTool('draw');
+    ddPush();
+    syncDdUi();
+  });
+}
+for (const [id, key] of [['dd-size', 'size'], ['dd-wid', 'width'], ['dd-alpha', 'alpha']]) {
+  $('#' + id).addEventListener('input', (e) => {
+    ddStyle[key] = Number(e.target.value);
+    ddPush();
+    syncDdUi();
+  });
+}
+$('#dd-blend').addEventListener('change', (e) => {
+  ddStyle.blend = e.target.value;
+  reader.dd.setBlend(ddStyle.blend);
 });
 
 // ---- о программе

@@ -728,6 +728,16 @@ export function snapPage(reader, page, dpr) {
   mark('текст+блоки');
   drawHl('over');
   mark('выделения-над');
+  const dd = reader.dd && reader.dd.hasAny() ? reader.dd : null;
+  if (dd) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(vr.left - sr.left - HL_PAD, vr.top - sr.top - HL_PAD, pw + 2 * HL_PAD, H + 2 * HL_PAD);
+    ctx.clip();
+    dd.drawInto(ctx, hlDx, hlDy, SW, SH, undefined, true);
+    ctx.restore();
+    mark('пометки');
+  }
 
   // строка статуса: название, страница, процент, часы
   all = true;

@@ -287,7 +287,7 @@ function markerFx(ctx, g, a, real, dx, dy, bb) {
 
 // -------------------------------------------------------------------- текст → точки --
 /** Текстовый узел и смещение в нём для смещения внутри блока. isEnd — граница конца (на стыке узлов берём конец левого). */
-function pointAt(block, offset, isEnd) {
+export function pointAt(block, offset, isEnd) {
   const w = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
   let n;
   let sum = 0;
