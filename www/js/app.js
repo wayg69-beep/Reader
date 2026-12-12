@@ -190,12 +190,30 @@ const hasDialog = () => !!$('#dialog-root').firstChild; // только мода
 // ============================================================ настройки =====
 const eff = () => cfg.effective();
 
+/** Значки строки состояния: на светлом фоне страницы — тёмные, на тёмном — светлые (в библиотеке фон тёмный). */
+function updateBars(S) {
+  let light = false;
+  if (!readerEl.hidden) {
+    const c = document.createElement('canvas').getContext('2d');
+    c.fillStyle = S.colorBg || '#000';
+    const v = c.fillStyle; // нормализованный #rrggbb
+    const n = /^#([0-9a-f]{6})$/i.exec(v);
+    if (n) {
+      const x = parseInt(n[1], 16);
+      const L = 0.2126 * ((x >> 16) & 255) + 0.7152 * ((x >> 8) & 255) + 0.0722 * (x & 255);
+      light = L > 150;
+    }
+  }
+  native.setBarsLight(light);
+}
+
 function applyAll() {
   const S = eff();
   document.documentElement.dataset.theme = S.uiTheme === 'auto' ? '' : S.uiTheme;
   document.documentElement.dataset.swap = S.swapPanels ? '1' : '0';
   if (!readerEl.hidden) applyBrightness(S.brightness);
   if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = S.colorBg;
+  if (NATIVE) updateBars(S);
   reader.setSettings(S);
   updateWakeLock();
 }
@@ -704,6 +722,7 @@ function closeReader() {
   $('#library').hidden = false;
   document.title = 'FoReader';
   document.querySelector('meta[name="theme-color"]').content = '#1c1c22';
+  if (NATIVE) updateBars(eff());
   state.rec = state.book = null;
   $('#note').hidden = true;
   updateWakeLock();

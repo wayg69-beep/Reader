@@ -26,6 +26,8 @@ export async function getBrightness() {
   const r = await call('getBrightness');
   return r && typeof r.value === 'number' ? r.value : null;
 }
+/** Тёмные значки строки состояния (light=true) — для светлого фона. */
+export const setBarsLight = (light) => call('setBarsLight', { light: !!light });
 export const setFullscreen = (on) => call('setFullscreen', { on: !!on });
 
 function toBase64(text) {
