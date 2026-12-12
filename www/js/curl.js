@@ -8,7 +8,8 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec2 v;
-uniform sampler2D A, B;
+uniform sampler2D A, B, T;
+uniform vec4 Tk;   // текстура поверх всего: x — вкл, y — прозрачность, z — режим (0 hard-light, 1 screen, 2 multiply), w — размер плитки, px
 uniform vec2 P, D, S;   // точка сгиба (px, y вверх), направление, размер холста
 uniform float R, On, Two, Hx, Mir;   // Mir — зеркально по горизонтали (листаем назад)   // Two — разворот (сворачивается правая страница), Hx — левая граница листа
 const float PI = 3.14159265;
@@ -18,9 +19,18 @@ vec3 pageB(vec2 u){ u = mx(u); return texture2D(B, vec2(u.x / S.x, 1. - u.y / S.
 bool inLeaf(vec2 u){ return u.x >= Hx && u.x <= S.x && u.y >= 0. && u.y <= S.y; }
 // обратная сторона листа: в развороте — левая страница нового разворота, на одной странице — она же зеркально
 vec3 backOf(vec2 u){ return Two > .5 ? pageB(vec2(2. * Hx - u.x, u.y)) : pageA(u); }
+vec3 ov(vec3 c){
+  if (Tk.x < .5) return c;
+  vec3 t = texture2D(T, fract(vec2(v.x * S.x, v.y * S.y) / Tk.w)).rgb;
+  vec3 r;
+  if (Tk.z < .5) r = mix(c * 2. * t, 1. - (1. - c) * (1. - (2. * t - 1.)), step(.5, t));
+  else if (Tk.z < 1.5) r = 1. - (1. - c) * (1. - t);
+  else r = c * t;
+  return mix(c, r, Tk.y);
+}
 void main(){
   vec2 q = mx(vec2(v.x * S.x, (1. - v.y) * S.y));
-  if (On < .5) { gl_FragColor = vec4(pageB(q), 1.); return; }
+  if (On < .5) { gl_FragColor = vec4(ov(pageB(q)), 1.); return; }
   vec2 N = vec2(-D.y, D.x);
   vec2 rel = q - P;
   float xq = dot(rel, D), yq = dot(rel, N);
@@ -54,7 +64,7 @@ void main(){
     vec2 u2 = P + D * (r * (-PI - s)) + N * yq;        // обратная сторона валика — поверх
     if (inLeaf(u2)) col = backOf(u2) * f;
   }
-  gl_FragColor = vec4(col, 1.);
+  gl_FragColor = vec4(ov(col), 1.);
 }`;
 
 export class PageCurl {
@@ -97,7 +107,7 @@ export class PageCurl {
       gl.enableVertexAttribArray(loc);
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       this.u = {};
-      for (const n of ['A', 'B', 'P', 'D', 'S', 'R', 'On', 'Two', 'Hx', 'Mir']) this.u[n] = gl.getUniformLocation(pr, n);
+      for (const n of ['A', 'B', 'P', 'D', 'S', 'R', 'On', 'Two', 'Hx', 'Mir', 'T', 'Tk']) this.u[n] = gl.getUniformLocation(pr, n);
       this._tc = new Map();
       this.tex = [0, 1].map((i) => {
         const t = gl.createTexture();
@@ -111,6 +121,7 @@ export class PageCurl {
       });
       gl.uniform1i(this.u.A, 0);
       gl.uniform1i(this.u.B, 1);
+      gl.uniform1i(this.u.T, 2);
       this.gl = gl;
       this.ok = true;
     } catch (e) {
@@ -140,12 +151,17 @@ export class PageCurl {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
     m.set(src, { t: tx, w: src.width, h: src.height });
     this.stat && this.stat.up++;
-    while (m.size > 4) {
+    while (m.size > 6) {
       const k = m.keys().next().value;
       gl.deleteTexture(m.get(k).t);
       m.delete(k);
     }
     return tx;
+  }
+
+  /** Текстура поверх страницы (режим «поверх текста»): накладывается в шейдере, в снимки не рисуется. */
+  setOverlay(img, alpha, mode, size) {
+    this.ov = img ? { img, alpha, mode, size } : null;
   }
 
   /** Заранее (в простое) заливаем снимок в видеопамять. */
@@ -181,6 +197,12 @@ export class PageCurl {
       gl.activeTexture(gl.TEXTURE0 + i);
       gl.bindTexture(gl.TEXTURE_2D, this._texOf(src));
     });
+    const o = this.ov;
+    if (o) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, this._texOf(o.img));
+      gl.uniform4f(this.u.Tk, 1, o.alpha, o.mode, o.size);
+    } else gl.uniform4f(this.u.Tk, 0, 0, 0, 1);
     this.stat.ms = Math.round(performance.now() - t0);
     gl.uniform2f(this.u.S, w, h);
     gl.uniform1f(this.u.Two, two ? 1 : 0);

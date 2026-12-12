@@ -415,6 +415,7 @@ function texFill(ctx, reader, sr, SW, SH, bgCss, over = false) {
   const st = reader.s;
   if (!st || !st.texture || st.texture === 'none') return;
   if (!!st.texOver !== over) return; // texOver: текстура ложится поверх текста, а не под него
+  if (over) return; // поверх текста текстуру накладывает шейдер листания (curl.js) — в снимок она не рисуется, холст остаётся быстрым
   if (!over) {
     // быстрый путь: готовая запечённая плитка (обычная заливка узором без режимов наложения)
     const t = reader._texBaked;

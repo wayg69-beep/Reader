@@ -620,6 +620,14 @@ export class Reader {
   }
 
   /** Диагностика листания: пометки по времени от начала движения (включается в настройках). */
+  _curlOverlay(c) {
+    const s = this.s;
+    const e = s.texOver && s.texture && s.texture !== 'none' ? texLoad(s.texture, s.texMode) : null;
+    if (!e || !e.ok || e.none) { c.setOverlay(null); return; }
+    const bm = texBlend(s, '');
+    c.setOverlay(e.img, Math.max(0, Math.min(100, s.texAlpha ?? 100)) / 100, bm === 'screen' ? 1 : bm === 'multiply' ? 2 : 0, texSize(s, e.img));
+  }
+
   _diagHeader() {
     const s = this.s;
     let gpu = '?';
@@ -828,6 +836,7 @@ export class Reader {
   /** Показать снимок поверх живого текста (пока он меняется под ним). */
   _curlCover(A) {
     const c = this._curl;
+    this._curlOverlay(c);
     c.setup(A, A, A.width / (A._dpr || 1), A.height / (A._dpr || 1), this.cols === 2, this._spineX());
     c.render(0);
     c.show();
@@ -844,6 +853,7 @@ export class Reader {
     const two = this.cols === 2;
     // вперёд сворачивается правая страница, назад — левая (зеркально), как в AlReader
     const [leaf, under] = fwd ? [A, B] : [B, A];
+    this._curlOverlay(c);
     const tS = performance.now();
     c.setup(leaf, under, leaf.width / (leaf._dpr || 1), leaf.height / (leaf._dpr || 1), this.cols === 2, this._spineX(), !fwd);
     c.render(0);
