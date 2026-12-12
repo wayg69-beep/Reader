@@ -2,6 +2,7 @@
 import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffsetIn } from './util.js';
 import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
+import { diag } from './diag.js';
 import { snapPage, canSnap, texLoad, texBlend, texSize, texBake } from './snap.js';
 import { texInfo } from './textures.js';
 import { Highlighter } from './highlight.js';
@@ -115,6 +116,7 @@ export class Reader {
     this._texEl?.remove();
     this._texEl = null;
     // запекаем цвет + текстуру в готовую плитку: живая страница и снимок получают обычную картинку без mix/blend-режимов
+    const tBake = performance.now();
     const bk = texBake(s, e, own);
     const seq = (this._texSeq = (this._texSeq || 0) + 1);
     bk.cv.toBlob((bl) => {
@@ -123,6 +125,7 @@ export class Reader {
       if (this._texUrl) URL.revokeObjectURL(this._texUrl);
       this._texUrl = url;
       this._texBaked = { key, cv: bk.cv, css: bk.css };
+      if (diag.on) diag.log(`текстура запечена: плитка ${bk.cv.width}px, ${Math.round(performance.now() - tBake)}мс`);
       r.setProperty('background-image', `url(${url})`);
       r.removeProperty('background-blend-mode');
       r.setProperty('background-size', `${bk.css}px ${bk.css}px`);
@@ -140,7 +143,10 @@ export class Reader {
     const r = this.root.style;
     const fg = s.colorText;
     r.setProperty('--bg', s.colorBg);
+    diag.set(!!s.flipDebug, () => this._diagHeader());
+    const tb0 = performance.now();
     this._applyTexture();
+    if (diag.on) diag.log(`_applyTexture ${Math.round(performance.now() - tb0)}мс (texture=${s.texture} mode=${s.texMode} over=${s.texOver} alpha=${s.texAlpha} scale=${s.texScale})`);
     // режим наложения и «реализм» выделений: слои-холсты и снимки страниц для листания надо обновить сразу
     // (раньше эта проверка по ошибке лежала внутри колбэка загрузки текстуры и без текстуры не срабатывала)
     const hlKey = s.hlReal + '|' + s.hlBlend;
@@ -596,6 +602,7 @@ export class Reader {
       return this._changed();
     }
     p = clamp(p, this.minPage, this.pages - 1);
+    this._tGo = performance.now();
     if (this._fx && p === this.page && !animate) return this._dbg('goPage на ту же страницу во время листания — пропущен');
     this._finishFx();
     const from = this.page;
@@ -613,7 +620,27 @@ export class Reader {
   }
 
   /** Диагностика листания: пометки по времени от начала движения (включается в настройках). */
+  _diagHeader() {
+    const s = this.s;
+    let gpu = '?';
+    try {
+      const g = this._curl?.gl;
+      const x = g?.getExtension('WEBGL_debug_renderer_info');
+      gpu = x ? g.getParameter(x.UNMASKED_RENDERER_WEBGL) : g?.getParameter(g.RENDERER);
+    } catch { /* ничего */ }
+    const sr = this.stage.getBoundingClientRect();
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    return [
+      `UA: ${navigator.userAgent}`,
+      `экран ${screen.width}x${screen.height}, окно ${innerWidth}x${innerHeight}, dpr ${window.devicePixelRatio}, снимок ${Math.round(sr.width * dpr)}x${Math.round(sr.height * dpr)} px (${Math.round((sr.width * dpr * sr.height * dpr * 4) / 1048576)} МБ)`,
+      `GPU: ${gpu}; curlGood=${this._curlGood} cols=${this.cols} pw=${this.pw} H=${this.H}`,
+      `анимация=${s.animation} шрифт=${s.fontFamily} размер=${s.fontSize}`,
+      `текстура=${s.texture} режим=${s.texMode} поверх=${s.texOver} альфа=${s.texAlpha} масштаб=${s.texScale}; выделения реализм=${s.hlReal} смешение=${s.hlBlend}`,
+    ].join('\n');
+  }
+
   _dbg(name) {
+    if (diag.on && !this._trace) diag.log('  · ' + name);
     const t = this._trace;
     if (t) return t.marks.push(`${Math.round(performance.now() - t.t0)}мс ${name}`);
     // до начала листания (снимки страниц): запоминаем последние события, чтобы показать их в отчёте
@@ -654,6 +681,9 @@ export class Reader {
       ...t.lt.slice(0, 6),
       ...t.marks.slice(0, 14),
     ];
+    diag.log(lines.slice(0, 3).join('\n'));
+    return;
+    // eslint-disable-next-line no-unreachable
     let box = document.getElementById('flipdbg');
     if (!box) {
       box = document.createElement('pre');
@@ -674,8 +704,9 @@ export class Reader {
     if (this.cols > 2) return false;
     const a = Math.min(from, to);
     if (this._curlReady()) {
-      const A = this._snap(a);
-      const B = this._snap(a + 1);
+      this._inFlip = true;
+      let A; let B;
+      try { A = this._snap(a); B = this._snap(a + 1); } finally { this._inFlip = false; }
       if (A && B) {
         this._playCurl({ A, B, fwd: to > from, final: to });
         return true;
@@ -770,7 +801,7 @@ export class Reader {
     if (!this._snaps) this._snaps = new Map();
     const key = this._snapKey(page, ch);
     let cv = this._snaps.get(key);
-    if (cv) return cv;
+    if (cv) { if (diag.on) diag.log(`  снимок стр.${page}: из кэша`); return cv; }
     const saved = this._statusSave(page);
     const ts = performance.now();
     try {
@@ -782,6 +813,7 @@ export class Reader {
       saved?.();
     }
     this._dbg(`снимок стр.${page} за ${Math.round(performance.now() - ts)}мс`);
+    if (diag.on) diag.log(`  снимок стр.${page}: ${Math.round(performance.now() - ts)}мс ${this._inFlip ? '(ПО ТРЕБОВАНИЮ, в момент листания!)' : '(заранее)'} ${cv._prof || ''}${cv._fb ? ' [заголовок запасным способом]' : ''}`);
     this._snaps.set(key, cv);
     while (this._snaps.size > 5) this._snaps.delete(this._snaps.keys().next().value);
     return cv;
@@ -812,9 +844,12 @@ export class Reader {
     const two = this.cols === 2;
     // вперёд сворачивается правая страница, назад — левая (зеркально), как в AlReader
     const [leaf, under] = fwd ? [A, B] : [B, A];
+    const tS = performance.now();
     c.setup(leaf, under, leaf.width / (leaf._dpr || 1), leaf.height / (leaf._dpr || 1), this.cols === 2, this._spineX(), !fwd);
     c.render(0);
     c.show();
+    const dg = diag.on ? { rs: [], t: [], first: 0 } : null;
+    if (dg) diag.log(`листание ${fwd ? 'вперёд' : 'назад'} стр.${this.page}: от тапа до старта кривой ${Math.round(performance.now() - (this._tGo || tS))}мс; setup+render0 ${Math.round(performance.now() - tS)}мс (GPU-текстуры: из кэша ${c.stat?.hit}, залито ${c.stat?.up}, ${c.stat?.ms}мс)`);
     // живой текст переключаем сразу — он закрыт непрозрачным холстом
     if (final != null) {
       this.flow.style.transition = 'none';
@@ -832,6 +867,12 @@ export class Reader {
       cancelAnimationFrame(raf);
       this._fx = null;
       c.render(1);
+      if (dg && dg.t.length > 1) {
+        const iv = dg.t.slice(1).map((v, i) => v - dg.t[i]).sort((a, b) => a - b);
+        const q = (p) => iv[Math.min(iv.length - 1, Math.floor(iv.length * p))];
+        const rs = dg.rs.slice().sort((a, b) => a - b);
+        diag.log(`  кадров ${dg.t.length}, интервал: медиана ${q(0.5).toFixed(1)} p95 ${q(0.95).toFixed(1)} макс ${iv[iv.length - 1].toFixed(1)}мс; >25мс: ${iv.filter((v) => v > 25).length}; render() на CPU: средн ${(rs.reduce((a, b) => a + b, 0) / rs.length).toFixed(1)} макс ${rs[rs.length - 1].toFixed(1)}мс`);
+      }
       this._traceEnd('доиграла до конца');
       requestAnimationFrame(() => requestAnimationFrame(() => { c.hide(); this.root.classList.remove('flipping'); }));
     };
@@ -846,7 +887,13 @@ export class Reader {
       t0 = now;
       const k = Math.min(1, el / D);
       const e = ease(k);
+      const r0 = dg ? performance.now() : 0;
       c.render(e);
+      if (dg) {
+        if (!dg.first) { dg.first = now; diag.log(`  первый кадр через ${Math.round(performance.now() - (this._tGo || tS))}мс после тапа`); }
+        dg.rs.push(performance.now() - r0);
+        dg.t.push(now);
+      }
       if (k >= 1) finish();
       else raf = requestAnimationFrame(tick);
     };
@@ -875,8 +922,11 @@ export class Reader {
     const key = this._snapKey(this.page);
     const todo = [this.page, this.page + 1, this.page - 1].filter((p) => p >= 0 && p < this.pages);
     const run = (i) => {
-      if (i >= todo.length || key !== this._snapKey(this.page) || this._fx) return;
-      this._snap(todo[i]);
+      if (i >= todo.length || key !== this._snapKey(this.page)) return;
+      if (this._fx) { this._preTimer = setTimeout(() => run(i), 150); return; } // идёт листание — подождём, не мешая анимации
+      const sc = this._snap(todo[i]);
+      if (diag.on && sc && this._curl?.ok) { const u = this._curl.prep(sc); if (u) diag.log(`  заливка в GPU стр.${todo[i]}: ${u}мс`); }
+      else if (sc && this._curl?.ok) this._curl.prep(sc);
       this._preTimer = setTimeout(() => run(i + 1), 40);
     };
     this._preTimer = setTimeout(() => run(0), 100);
@@ -1071,10 +1121,9 @@ export class Reader {
     this.hl?.schedule();
     this._updateStatus();
     this.cb.page();
-    if (!this._fx) {
-      if (this._curlGood && this.s.animation === 'flip') this._prefetchSnaps();
-      else if (!this._pre) this._prefetchFlip();
-    }
+    // во время листания снимки соседних страниц собираем уже после него (run в _prefetchSnaps ждёт конца анимации)
+    if (this._curlGood && this.s.animation === 'flip') this._prefetchSnaps();
+    else if (!this._fx && !this._pre) this._prefetchFlip();
     if (immediate) this._emitPos.flush();
     else this._emitPos();
   }

@@ -420,10 +420,23 @@ function texFill(ctx, reader, sr, SW, SH, bgCss, over = false) {
     const t = reader._texBaked;
     if (!t || t.key !== reader._texKey) return;
     const rr0 = reader.root.getBoundingClientRect();
-    const pt = ctx.createPattern(t.cv, 'repeat');
-    pt.setTransform(new DOMMatrix().translate(rr0.left - sr.left, rr0.top - sr.top).scale(t.css / t.cv.width));
-    ctx.fillStyle = pt;
-    ctx.fillRect(0, 0, SW, SH);
+    // фон с текстурой одного размера нужен каждому снимку — собираем его один раз, дальше это одна быстрая заливка картинкой
+    const d = ctx.getTransform().a || 1;
+    const bk = [t.key, SW, SH, d, Math.round((rr0.left - sr.left) * 100), Math.round((rr0.top - sr.top) * 100)].join('|');
+    let bg = reader._bgSnap;
+    if (!bg || bg.key !== bk) {
+      const c2 = document.createElement('canvas');
+      c2.width = Math.max(1, Math.round(SW * d));
+      c2.height = Math.max(1, Math.round(SH * d));
+      const x2 = c2.getContext('2d', { alpha: false });
+      x2.scale(d, d);
+      const pt = x2.createPattern(t.cv, 'repeat');
+      pt.setTransform(new DOMMatrix().translate(rr0.left - sr.left, rr0.top - sr.top).scale(t.css / t.cv.width));
+      x2.fillStyle = pt;
+      x2.fillRect(0, 0, SW, SH);
+      bg = reader._bgSnap = { key: bk, cv: c2 };
+    }
+    ctx.drawImage(bg.cv, 0, 0, SW, SH);
     return;
   }
   const e = texLoad(st.texture, st.texMode);
@@ -448,6 +461,9 @@ export function snapPage(reader, page, dpr) {
   const vr = reader.viewport.getBoundingClientRect();
   const SW = sr.width;
   const SH = sr.height;
+  const P = [];
+  let pt = performance.now();
+  const mark = (n) => { const t = performance.now(); P.push(`${n} ${(t - pt).toFixed(0)}`); pt = t; };
   const cv = document.createElement('canvas');
   cv.width = Math.max(1, Math.round(SW * dpr));
   cv.height = Math.max(1, Math.round(SH * dpr));
@@ -457,6 +473,7 @@ export function snapPage(reader, page, dpr) {
   ctx.fillStyle = bgCss;
   ctx.fillRect(0, 0, SW, SH);
   texFill(ctx, reader, sr, SW, SH, bgCss);
+  mark('фон+текстура');
   ctx.textBaseline = 'alphabetic';
 
   const fr = flow.getBoundingClientRect();
@@ -648,7 +665,9 @@ export function snapPage(reader, page, dpr) {
     hl.drawInto(ctx, mode, hlDx, hlDy, SW, SH, undefined, true);
     ctx.restore();
   };
+  mark('подготовка');
   drawHl('under');
+  mark('выделения-под');
   ctx.save();
   ctx.beginPath();
   ctx.rect(vr.left - sr.left, vr.top - sr.top, pw, H);
@@ -705,7 +724,9 @@ export function snapPage(reader, page, dpr) {
     }
   }
   ctx.restore();
+  mark('текст+блоки');
   drawHl('over');
+  mark('выделения-над');
 
   // строка статуса: название, страница, процент, часы
   all = true;
@@ -727,7 +748,9 @@ export function snapPage(reader, page, dpr) {
     }
     ctx.restore();
   }
+  mark('статус');
   texFill(ctx, reader, sr, SW, SH, '', true);
+  mark('текстура-поверх');
   // полоска прогресса
   const line = reader.root.querySelector('#st-line');
   if (line && getComputedStyle(line).display !== 'none') {
@@ -741,5 +764,6 @@ export function snapPage(reader, page, dpr) {
     }
   }
   cv._dpr = dpr;
+  cv._prof = P.join(', ');
   return cv;
 }

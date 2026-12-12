@@ -98,6 +98,7 @@ export class PageCurl {
       gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
       this.u = {};
       for (const n of ['A', 'B', 'P', 'D', 'S', 'R', 'On', 'Two', 'Hx', 'Mir']) this.u[n] = gl.getUniformLocation(pr, n);
+      this._tc = new Map();
       this.tex = [0, 1].map((i) => {
         const t = gl.createTexture();
         gl.activeTexture(gl.TEXTURE0 + i);
@@ -118,6 +119,47 @@ export class PageCurl {
     }
   }
 
+  /** Текстура снимка: заливаем в видеопамять один раз и держим (соседние листания используют те же снимки). */
+  _texOf(src) {
+    const gl = this.gl;
+    const m = (this._tc ||= new Map());
+    let t = m.get(src);
+    if (t && t.w === src.width && t.h === src.height) {
+      m.delete(src);
+      m.set(src, t); // свежее — в конец
+      this.stat && this.stat.hit++;
+      return t.t;
+    }
+    if (t) gl.deleteTexture(t.t);
+    const tx = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, tx);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+    m.set(src, { t: tx, w: src.width, h: src.height });
+    this.stat && this.stat.up++;
+    while (m.size > 4) {
+      const k = m.keys().next().value;
+      gl.deleteTexture(m.get(k).t);
+      m.delete(k);
+    }
+    return tx;
+  }
+
+  /** Заранее (в простое) заливаем снимок в видеопамять. */
+  prep(src) {
+    if (!this.ok || !src) return 0;
+    const t0 = performance.now();
+    const had = this._tc?.has(src);
+    try {
+      this.gl.activeTexture(this.gl.TEXTURE0);
+      this._texOf(src);
+    } catch { /* ничего */ }
+    return had ? 0 : Math.round(performance.now() - t0);
+  }
+
   /** A — страница, которая сворачивается, B — то, что под ней. canvas-снимки одного размера. */
   /** hx — x корешка в координатах холста (для одной страницы не нужен); mirror — лист загибается слева (назад). */
   setup(A, B, w, h, two, hx = w / 2, mirror = false) {
@@ -133,11 +175,13 @@ export class PageCurl {
     this.two = !!two;
     this.hx = two ? (mirror ? w - hx : hx) : 0; // корешок в «прямых» координатах
     gl.viewport(0, 0, cv.width, cv.height);
+    const t0 = performance.now();
+    this.stat = { hit: 0, up: 0 };
     [A, B].forEach((src, i) => {
       gl.activeTexture(gl.TEXTURE0 + i);
-      gl.bindTexture(gl.TEXTURE_2D, this.tex[i]);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+      gl.bindTexture(gl.TEXTURE_2D, this._texOf(src));
     });
+    this.stat.ms = Math.round(performance.now() - t0);
     gl.uniform2f(this.u.S, w, h);
     gl.uniform1f(this.u.Two, two ? 1 : 0);
     gl.uniform1f(this.u.Hx, this.hx);
