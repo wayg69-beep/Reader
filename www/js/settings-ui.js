@@ -4,6 +4,9 @@ import { cfg } from './config.js';
 import { ACTIONS, FONTS, PAGES, STYLE_DEFS, STYLE_FIELDS, THEMES } from './settings.js';
 import { colorField } from './colorpicker.js';
 import { saveTextFile } from './native.js';
+import { lookPage } from './look-ui.js';
+
+const PAGE_ICONS = { look: 'i-sparkle', colors: 'i-palette', font: 'i-text', page: 'i-columns', styles: 'i-layers', touch: 'i-touch', status: 'i-status', misc: 'i-sliders', backup: 'i-save' };
 
 const CELL_ARROWS = ['↖', '↑', '↗', '←', '●', '→', '↙', '↓', '↘'];
 
@@ -368,6 +371,7 @@ export function createSettingsUI(ctx) {
         case 'grid': return [gridEl(it)];
         case 'userfonts': return [userFontsEl()];
         case 'backup': return backupEl();
+        case 'look': return [lookPage(ctx, commit, rerender)];
         case 'stylelist': return styleListEl();
         default: return [];
       }
@@ -406,6 +410,7 @@ export function createSettingsUI(ctx) {
         for (const p of PAGES) {
           body.append(
             el('button', { class: 'menu-item', onclick: () => go(p.id) },
+              el('span', { class: 'mi-ic' }, ctx.iconEl(PAGE_ICONS[p.id] || 'i-sliders')),
               el('div', { class: 'main' }, el('b', { text: p.title }), el('small', { text: p.hint })),
               chevron()),
           );

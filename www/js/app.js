@@ -8,6 +8,7 @@ import { createSettingsUI } from './settings-ui.js';
 import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
+import { applyLook, resolveTheme } from './appearance.js';
 import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 
 // ============================================================ состояние =====
@@ -193,8 +194,9 @@ const eff = () => cfg.effective();
 
 /** Значки строки состояния: на светлом фоне страницы — тёмные, на тёмном — светлые (в библиотеке фон тёмный). */
 function updateBars(S) {
-  let light = false;
+  let light = resolveTheme(S) === 'light'; // в библиотеке значки зависят от темы приложения
   if (!readerEl.hidden) {
+    light = false;
     const c = document.createElement('canvas').getContext('2d');
     c.fillStyle = S.colorBg || '#000';
     const v = c.fillStyle; // нормализованный #rrggbb
@@ -208,9 +210,16 @@ function updateBars(S) {
   native.setBarsLight(light);
 }
 
+const LIB_BG = { dark: '#0b0d14', light: '#e9edf8' };
+function setLibMeta() {
+  document.querySelector('meta[name="theme-color"]').content = LIB_BG[resolveTheme(eff())];
+}
+window.addEventListener('lookchange', () => { if (readerEl.hidden) { setLibMeta(); if (NATIVE) updateBars(eff()); } });
+
 function applyAll() {
   const S = eff();
-  document.documentElement.dataset.theme = S.uiTheme === 'auto' ? '' : S.uiTheme;
+  applyLook(S);
+  if (readerEl.hidden) setLibMeta();
   document.documentElement.dataset.swap = S.swapPanels ? '1' : '0';
   if (!readerEl.hidden) applyBrightness(S.brightness);
   if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = S.colorBg;
@@ -724,7 +733,7 @@ function closeReader() {
   readerEl.hidden = true;
   $('#library').hidden = false;
   document.title = 'FoReader';
-  document.querySelector('meta[name="theme-color"]').content = '#1c1c22';
+  setLibMeta();
   if (NATIVE) updateBars(eff());
   state.rec = state.book = null;
   $('#note').hidden = true;

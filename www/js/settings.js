@@ -1,3 +1,4 @@
+import { LOOK_DEFAULTS } from './appearance.js';
 // Модель настроек: общие + 4 профиля (как в AlReader), темы, шрифты, действия, описание экранов.
 
 import { TEXTURES } from './textures.js';
@@ -104,6 +105,7 @@ export const GLOBAL_DEFAULTS = {
   mode: 'pages',
   animation: 'flip',
   uiTheme: 'auto',
+  ...LOOK_DEFAULTS,
   keepAwake: false,
   swapPanels: false,
   flipDebug: false,
@@ -158,6 +160,7 @@ const pxf = (v) => v + ' px';
 const emf = (v) => Number(v).toFixed(1) + ' em';
 
 export const PAGES = [
+  { id: 'look', title: 'Оформление', hint: 'Тема, цвета, снег, стеклянный интерфейс', items: [{ type: 'look' }] },
   {
     id: 'colors', title: 'Профили и цвета', hint: 'Профили, темы, цвета текста и фона, выделение, яркость',
     items: [
@@ -264,9 +267,8 @@ export const PAGES = [
     ],
   },
   {
-    id: 'misc', title: 'Экран и прочее', hint: 'Оформление приложения, экран',
+    id: 'misc', title: 'Экран и прочее', hint: 'Экран, диагностика, расположение панелей',
     items: [
-      SEL('uiTheme', 'Оформление приложения', [['auto', 'Как в системе'], ['light', 'Светлое'], ['dark', 'Тёмное']]),
       SW('keepAwake', 'Не гасить экран при чтении'),
       SW('flipDebug', 'Диагностика листания (кнопка LOG вверху справа: журнал, копирование, отправка)'),
       SW('swapPanels', 'Поменять местами «Содержание» и «Настройки» (слева/справа)'),
