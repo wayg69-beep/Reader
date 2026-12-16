@@ -40,12 +40,12 @@ export function lookPage(ctx, commit, rerender) {
   }
   const litTrack = (n) => { const h = cfg.get('uiHue' + n); return `linear-gradient(90deg,hsl(${h} 88% 22%),hsl(${h} 88% 52%),hsl(${h} 88% 82%))`; };
   const HUE = 'linear-gradient(90deg,#f33,#fa3,#ee3,#3d6,#3cd,#38f,#93f,#f3c,#f33)';
-  function colorBlock(n, title) {
+  function colorBlock(n, title, sub) {
     const h = slider('Оттенок', 'uiHue' + n, 0, 360, HUE);
     const l = slider('Яркость', 'uiLit' + n, 30, 82, litTrack(n));
     l.dataset.lit = n;
     return el('div', { class: 'look-card' },
-      el('div', { class: 'look-head' }, el('b', { text: title }), el('i', { class: 'dot', style: `background:${accentOf(cfg.get('uiHue' + n), cfg.get('uiLit' + n))}` })),
+      el('div', { class: 'look-head' }, el('div', {}, el('b', { text: title }), el('small', { text: sub })), el('i', { class: 'dot', style: `background:${accentOf(cfg.get('uiHue' + n), cfg.get('uiLit' + n))}` })),
       el('label', { class: 'look-lab' }, 'Оттенок'), h,
       el('label', { class: 'look-lab' }, 'Яркость'), l);
   }
@@ -55,13 +55,28 @@ export function lookPage(ctx, commit, rerender) {
     return el('div', { class: 'set-row' }, el('label', {}, el('b', { text: label }), el('small', { text: hint })), el('span', { class: 'switch' }, input, el('i')));
   };
 
+  const plain = (label, key, min, max, fmt) => {
+    const out = el('span', { class: 'val', text: fmt(cfg.get(key)) });
+    const input = el('input', { type: 'range', min, max, step: 1, value: cfg.get(key), 'aria-label': label });
+    const fill = () => input.style.setProperty('--p', ((input.value - min) / (max - min)) * 100 + '%');
+    fill();
+    input.addEventListener('input', () => { fill(); set(key, +input.value); out.textContent = fmt(+input.value); commit(); });
+    return el('div', { class: 'set-row range' }, el('label', {}, label, out), input);
+  };
+  const pc = (v) => v + '%';
+
   root.append(
     el('div', { class: 'set-section', text: 'Тема' }), el('div', { class: 'look-pad' }, seg),
     el('div', { class: 'set-section', text: 'Цвета темы' }), el('div', { class: 'look-pad' }, pres),
-    colorBlock(1, 'Основной'), colorBlock(2, 'Акцент'),
+    colorBlock(1, 'Основной', 'Кнопки, ползунки, переключатели'), colorBlock(2, 'Акцент', 'Второй цвет градиентов и тон стекла'),
+    el('div', { class: 'set-section', text: 'Фон и стекло' }),
+    sw('Акцент красит фон и панели', 'Стекло, настройки и фон приложения берут оттенок акцента', 'uiTintOn'),
+    plain('Насыщенность тонировки', 'uiTint', 0, 100, pc),
     el('div', { class: 'set-section', text: 'Снег' }),
-    sw('Шапки снега и сосульки', 'На панелях, кнопках и обложках', 'uiSnowCaps'),
-    sw('Падающий снег', 'Только пока открыты меню и библиотека', 'uiSnowFall'),
+    sw('Шапки снега и сосульки', 'Сугробы на углах панелей и обложек', 'uiSnowCaps'),
+    sw('Падающий снег', 'В библиотеке и в меню — плавно проявляется', 'uiSnowFall'),
+    sw('Снег при чтении', 'Идёт поверх страницы; немного нагружает видеопамять', 'uiSnowRead'),
+    plain('Густота снега', 'uiSnowDens', 10, 100, pc),
     el('div', { class: 'set-actions' }, el('button', { class: 'btn', onclick: () => {
       for (const k of Object.keys(LOOK_DEFAULTS)) set(k, LOOK_DEFAULTS[k]);
       set('uiTheme', 'auto'); commit(); rerender();

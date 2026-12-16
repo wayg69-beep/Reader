@@ -1487,6 +1487,7 @@ document.addEventListener('click', (e) => {
   if (e.target.closest('[data-act="open"]')) pickFile();
 });
 $('#btn-about').addEventListener('click', openAbout);
+$('#btn-settings').addEventListener('click', () => (panels.right ? panels.right.close() : openSettings()));
 $('#file-input').addEventListener('change', (e) => {
   const files = e.target.files;
   if (files.length) importFiles(files);
