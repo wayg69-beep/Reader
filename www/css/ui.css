@@ -261,7 +261,7 @@ select:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc
 .menu-item, .sheet, .btn.primary, .look-card, .empty { position: relative; }
 :root[data-snowcaps="1"] {
   --t1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='17' viewBox='0 0 96 17'%3E%3Cpath fill='white' d='M0 0H96V5a5.0 4.5 0 0 1-10 0l-.8 10-1.6 -10a7.0 3.5 0 0 1-14 0a7.0 5.5 0 0 1-14 0a5.0 6.5 0 0 1-10 0a8.5 6.5 0 0 1-17 0l-.8 6-1.6 -6a5.0 4.5 0 0 1-10 0a8.5 6.5 0 0 1-17 0h-0.8Z'/%3E%3C/svg%3E"); --t2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='17' viewBox='0 0 96 17'%3E%3Cpath fill='white' d='M0 0H96V5a7.0 6.5 0 0 1-14 0l-.8 10-1.6 -10a5.0 4.5 0 0 1-10 0a7.0 4.5 0 0 1-14 0l-.8 8-1.6 -8a5.0 3.5 0 0 1-10 0a10.0 3.5 0 0 1-20 0a7.0 6.5 0 0 1-14 0a5.4 4.5 0 0 1-10.800000000000004 0Z'/%3E%3C/svg%3E"); --t3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='96' height='17' viewBox='0 0 96 17'%3E%3Cpath fill='white' d='M0 0H96V5a8.5 3.5 0 0 1-17 0l-.8 10-1.6 -10a6.0 3.5 0 0 1-12 0a6.0 6.5 0 0 1-12 0l-.8 6-1.6 -6a4.0 6.5 0 0 1-8 0a6.0 3.5 0 0 1-12 0a6.0 6.5 0 0 1-12 0a5.0 6.5 0 0 1-10 0a4.9 6.5 0 0 1-9.800000000000004 0Z'/%3E%3C/svg%3E");
-  --va: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 30' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.5' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d3e1f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 9C8 3 22 6 34 4C52 1 70 5 92 3C112 1 130 4 150 6C162 7 172 9 190 8C176 11 170 11 164 13L162 24L159 13C150 12 142 12 134 13C126 13 118 12 108 12L104 18L101 12C86 12 76 13 62 12C52 12 46 13 38 12L35 27L31 12C22 12 12 13 0 11Z'/%3E%3C/svg%3E"); --vb: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 34' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.5' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d3e1f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 26C0 12 5 3 16 2C42 0 72 5 102 4C130 3 152 7 190 9C178 12 170 12 162 14L159 27L156 14C146 13 134 14 124 14C110 14 98 13 86 14L83 22L80 14C62 13 44 15 25 15C19 15 15 19 14 26C13 33 0 33 0 26Z'/%3E%3C/svg%3E"); --vc: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 24' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.5' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d3e1f7'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 13C12 8 20 3 40 4C60 5 68 9 90 8C112 7 122 2 146 3C166 4 176 9 190 13C176 14 170 13 160 15L157 22L154 15C140 14 126 15 112 15C98 15 86 14 70 15L67 20L64 15C44 15 24 14 0 13Z'/%3E%3C/svg%3E");
+  --s1: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 24' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.6' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d6e3f8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 14C8 13 16 7.5 32 6.5C52 5 72 8.5 94 6.5C116 4.5 136 8.5 156 9.5C170 10.5 181 12.5 190 14L172 14L170.5 20L168 14L131 14L129.5 18.5L127 14L58 14L56.5 21L53.5 14L24 14L22.5 19L20 14Z'/%3E%3C/svg%3E"); --s2: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 24' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.6' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d6e3f8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 14C14 13 28 5.5 52 5.5C78 5.5 100 9 124 9C150 9 172 11.5 190 14L150 14L148.5 21L146 14L96 14L94.5 19L92 14L40 14L38 18.5L35.5 14Z'/%3E%3C/svg%3E"); --s3: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 24' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.6' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d6e3f8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 14C6 13 12 8 24 7C38 6 46 10 62 10C76 10 82 5 100 4.5C122 4 130 9 150 10C168 11 180 12.5 190 14L176 14L174.5 22L172 14L112 14L110.5 19L108 14L66 14L64.5 20L62 14Z'/%3E%3C/svg%3E"); --s4: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 24' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='0' y2='1'%3E%3Cstop offset='0' stop-color='white'/%3E%3Cstop offset='.6' stop-color='white'/%3E%3Cstop offset='1' stop-color='%23d6e3f8'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cpath fill='url(%23g)' d='M0 14C20 13.5 40 12 70 10C100 8 120 5 148 5C168 5 182 9 190 14L160 14L158.5 20L156 14L104 14L102.5 18L100 14L30 14L28.5 21L26 14Z'/%3E%3C/svg%3E");
 }
 /* элементы: два ровных сугроба у углов (как в changes 48), чуть разные по форме */
 :root[data-snowcaps="1"] { --sa: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 190 30' preserveAspectRatio='none'%3E%3Cpath fill='white' d='M0 9C8 3 22 6 34 4C52 1 70 5 92 3C112 1 130 4 150 6C162 7 172 9 190 8C176 11 170 11 164 13L162 24L159 13C150 12 142 12 134 13C126 13 118 12 108 12L104 18L101 12C86 12 76 13 62 12C52 12 46 13 38 12L35 27L31 12C22 12 12 13 0 11Z'/%3E%3C/svg%3E"); --sd: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 130 30' preserveAspectRatio='none'%3E%3Cpath fill='white' d='M0 8C14 3 30 4 46 3C70 1 92 4 108 4C118 5 126 7 130 9C122 11 116 11 110 12L108 21L105 12C96 12 88 12 80 12C70 13 62 12 54 13L51 17L48 13C34 13 20 13 8 12C4 11 2 10 0 8Z'/%3E%3C/svg%3E"); }
@@ -285,17 +285,17 @@ select:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc
 :root[data-snowcaps="1"] .btn.primary::before { content: ""; position: absolute; top: -4px; height: 15px; left: 12px; width: 46%; z-index: 3; pointer-events: none; background: var(--sd) no-repeat 0 0 / 100% 100%; filter: drop-shadow(0 0 .5px var(--snow-edge)) drop-shadow(0 1px 1px var(--snow-edge)); }
 :root[data-snowcaps="1"] .lib-head .btn.primary::before { display: none; }
 
-/* книги: тонкие сугробы, лежат на кромке и чуть выступают над ней */
+/* книги: тонкий сугроб; нижняя линия лежит строго на кромке, концы сходят на нет */
 :root[data-snowcaps="1"] .card::before {
-  content: ""; position: absolute; z-index: 4; pointer-events: none; top: -10px; height: 30px; left: 10px; width: 56%;
-  background: var(--vb) no-repeat 0 0 / 100% 100%;
-  filter: drop-shadow(0 0 .5px var(--snow-edge)) drop-shadow(0 1.5px 1.5px rgba(40, 70, 140, .4));
+  content: ""; position: absolute; z-index: 4; pointer-events: none; top: -14px; height: 24px; left: 15px; width: 56%;
+  background: var(--s1) no-repeat 0 0 / 100% 100%;
+  filter: drop-shadow(0 .8px .8px rgba(40, 70, 140, .35));
 }
-:root[data-snowcaps="1"] .card:nth-child(5n+2)::before { left: auto; right: 10px; transform: scaleX(-1); width: 50%; }
-:root[data-snowcaps="1"] .card:nth-child(5n+3)::before { left: 18%; width: 52%; height: 22px; top: -8px; background-image: var(--vc); }
-:root[data-snowcaps="1"] .card:nth-child(5n+4)::before { left: 10px; right: 10px; width: auto; height: 28px; top: -9px; background-image: var(--va); }
-:root[data-snowcaps="1"] .card:nth-child(5n)::before { left: auto; right: 12%; transform: scaleX(-1); width: 46%; height: 28px; top: -9px; background-image: var(--va); }
-:root[data-snowcaps="1"] .card:nth-child(7n+1)::before { left: 10px; width: 40%; }
+:root[data-snowcaps="1"] .card:nth-child(5n+2)::before { left: auto; right: 18px; transform: scaleX(-1); width: 50%; }
+:root[data-snowcaps="1"] .card:nth-child(5n+3)::before { left: 22%; width: 52%; background-image: var(--s3); }
+:root[data-snowcaps="1"] .card:nth-child(5n+4)::before { left: 15px; right: 18px; width: auto; background-image: var(--s4); }
+:root[data-snowcaps="1"] .card:nth-child(5n)::before { left: auto; right: 16%; transform: scaleX(-1); width: 46%; background-image: var(--s2); }
+:root[data-snowcaps="1"] .card:nth-child(7n+1)::before { left: 15px; width: 40%; background-image: var(--s2); }
 
 /* морозный узор на обложках: общие картинки, два противоположных угла */
 .cover .frost { display: none; position: absolute; z-index: 1; aspect-ratio: 1; pointer-events: none; background: center / 100% 100% no-repeat; opacity: .85; }
@@ -382,3 +382,19 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 :root[data-theme="light"] .menu-item, :root[data-theme="light"] .set-row, :root[data-theme="light"] .look-card { background: linear-gradient(150deg, rgba(255, 255, 255, .7), rgba(255, 255, 255, .2)), var(--glass); }
 :root[data-theme="dark"] .lib-head { -webkit-backdrop-filter: blur(22px) saturate(1.8) brightness(.7); backdrop-filter: blur(22px) saturate(1.8) brightness(.7); }
 :root[data-theme="light"] .lib-head { -webkit-backdrop-filter: blur(22px) saturate(1.7) brightness(1.06); backdrop-filter: blur(22px) saturate(1.7) brightness(1.06); }
+
+/* ---------- стекло, заметное и на тёмной ровной странице: матовое, светлее фона, с рамкой света ---------- */
+:root[data-theme="dark"] .panel, :root[data-theme="dark"] .sheet, :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
+  -webkit-backdrop-filter: blur(16px) saturate(1.9) brightness(1.25); backdrop-filter: blur(16px) saturate(1.9) brightness(1.25);
+  background:
+    radial-gradient(80% 45% at 0% 0%, hsl(var(--h1) 95% 66% / .34), transparent 74%),
+    radial-gradient(80% 50% at 100% 100%, hsl(var(--h2) 95% 66% / .36), transparent 74%),
+    linear-gradient(150deg, hsl(var(--h2) 100% 92% / .26), hsl(var(--h2) 100% 92% / .05) 42%, transparent 66%),
+    hsl(var(--h2) 55% 34% / .30);
+  box-shadow: var(--shadow), 0 0 26px -6px hsl(var(--h2) 90% 60% / .45),
+    inset 0 0 0 1px rgba(255, 255, 255, .30), inset 1px 1.5px 2px rgba(255, 255, 255, .6), inset -1px -1.5px 2px rgba(255, 255, 255, .22), inset 0 0 22px rgba(255, 255, 255, .06);
+}
+:root[data-theme="light"] .panel, :root[data-theme="light"] .sheet, :root[data-theme="light"] .bar, :root[data-theme="light"] #note {
+  box-shadow: var(--shadow), 0 0 22px -8px hsl(var(--h2) 90% 55% / .35),
+    inset 0 0 0 1px rgba(255, 255, 255, .75), inset 1px 1.5px 2px rgba(255, 255, 255, 1), inset -1px -1.5px 2px rgba(255, 255, 255, .6);
+}
