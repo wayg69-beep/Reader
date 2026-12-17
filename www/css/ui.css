@@ -287,14 +287,14 @@ select:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc
 
 /* книги: тонкие сугробы, лежат на кромке и чуть выступают над ней */
 :root[data-snowcaps="1"] .card::before {
-  content: ""; position: absolute; z-index: 4; pointer-events: none; top: -5px; height: 30px; left: 10px; width: 56%;
+  content: ""; position: absolute; z-index: 4; pointer-events: none; top: -10px; height: 30px; left: 10px; width: 56%;
   background: var(--vb) no-repeat 0 0 / 100% 100%;
   filter: drop-shadow(0 0 .5px var(--snow-edge)) drop-shadow(0 1.5px 1.5px rgba(40, 70, 140, .4));
 }
 :root[data-snowcaps="1"] .card:nth-child(5n+2)::before { left: auto; right: 10px; transform: scaleX(-1); width: 50%; }
-:root[data-snowcaps="1"] .card:nth-child(5n+3)::before { left: 18%; width: 52%; height: 22px; background-image: var(--vc); }
-:root[data-snowcaps="1"] .card:nth-child(5n+4)::before { left: 10px; right: 10px; width: auto; height: 28px; background-image: var(--va); }
-:root[data-snowcaps="1"] .card:nth-child(5n)::before { left: auto; right: 12%; transform: scaleX(-1); width: 46%; height: 28px; background-image: var(--va); }
+:root[data-snowcaps="1"] .card:nth-child(5n+3)::before { left: 18%; width: 52%; height: 22px; top: -8px; background-image: var(--vc); }
+:root[data-snowcaps="1"] .card:nth-child(5n+4)::before { left: 10px; right: 10px; width: auto; height: 28px; top: -9px; background-image: var(--va); }
+:root[data-snowcaps="1"] .card:nth-child(5n)::before { left: auto; right: 12%; transform: scaleX(-1); width: 46%; height: 28px; top: -9px; background-image: var(--va); }
 :root[data-snowcaps="1"] .card:nth-child(7n+1)::before { left: 10px; width: 40%; }
 
 /* морозный узор на обложках: общие картинки, два противоположных угла */
@@ -341,3 +341,44 @@ select:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc
 }
 .toc-pg, .panel .toc-pg { color: var(--ui-fg); opacity: .9; font-weight: 600; }
 .panel-scrim { position: absolute; inset: 0; pointer-events: auto; background: transparent; }
+
+/* ---------- правки: шапка поверх кнопок удаления, единые цвета, скругления ---------- */
+.lib-head { z-index: 30; }
+.card-del { z-index: 6; }
+input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg)); opacity: .9; }
+:root[data-theme="dark"] select, :root[data-theme="dark"] .set-row select, :root[data-theme="dark"] .lib-tools select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23eef0f9' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.500 9.500L12 15l5.500-5.500'/%3E%3C/svg%3E");
+}
+:root[data-theme="light"] select, :root[data-theme="light"] .set-row select, :root[data-theme="light"] .lib-tools select {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23171a2b' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6.500 9.500L12 15l5.500-5.500'/%3E%3C/svg%3E");
+}
+.tabs { border-radius: 999px; padding: 4px; gap: 4px; background: var(--field); }
+.tabs button { border-radius: 999px; color: color-mix(in srgb, var(--ui-fg) 88%, transparent); padding: 10px 8px; }
+.tabs button[aria-selected="true"] { color: #fff; }
+.panel .sheet-body, .sheet .sheet-body { border-radius: 0 0 28px 28px; }
+.panel .sheet-body { padding-left: 0; padding-right: 0; }
+.menu-item, .set-row { background-clip: padding-box; }
+
+/* ---------- прозрачное стекло, окрашенное акцентом (без серых и белых пятен) ---------- */
+.panel, .sheet, .bar, #note, .gsel-pop {
+  background:
+    radial-gradient(75% 40% at 0% 0%, hsl(var(--h1) 95% 60% / .22), transparent 72%),
+    radial-gradient(75% 45% at 100% 100%, hsl(var(--h2) 95% 62% / .24), transparent 72%),
+    linear-gradient(150deg, hsl(var(--h2) 100% 88% / .20), hsl(var(--h2) 100% 88% / .02) 40%, transparent 64%),
+    var(--glass-strong);
+}
+:root[data-theme="dark"] .panel, :root[data-theme="dark"] .sheet, :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
+  -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(.66); backdrop-filter: blur(18px) saturate(1.8) brightness(.66);
+}
+:root[data-theme="light"] .panel, :root[data-theme="light"] .sheet, :root[data-theme="light"] .bar, :root[data-theme="light"] #note, :root[data-theme="light"] .gsel-pop {
+  background:
+    radial-gradient(75% 40% at 0% 0%, hsl(var(--h1) 95% 70% / .22), transparent 72%),
+    radial-gradient(75% 45% at 100% 100%, hsl(var(--h2) 95% 72% / .24), transparent 72%),
+    linear-gradient(150deg, hsl(var(--h2) 100% 98% / .5), hsl(var(--h2) 100% 98% / .05) 45%, transparent 66%),
+    var(--glass-strong);
+  -webkit-backdrop-filter: blur(18px) saturate(1.7) brightness(1.08); backdrop-filter: blur(18px) saturate(1.7) brightness(1.08);
+}
+.menu-item, .set-row, .look-card { background: linear-gradient(150deg, hsl(var(--h2) 100% 90% / .13), hsl(var(--h2) 100% 90% / .02)), var(--glass); }
+:root[data-theme="light"] .menu-item, :root[data-theme="light"] .set-row, :root[data-theme="light"] .look-card { background: linear-gradient(150deg, rgba(255, 255, 255, .7), rgba(255, 255, 255, .2)), var(--glass); }
+:root[data-theme="dark"] .lib-head { -webkit-backdrop-filter: blur(22px) saturate(1.8) brightness(.7); backdrop-filter: blur(22px) saturate(1.8) brightness(.7); }
+:root[data-theme="light"] .lib-head { -webkit-backdrop-filter: blur(22px) saturate(1.7) brightness(1.06); backdrop-filter: blur(22px) saturate(1.7) brightness(1.06); }
