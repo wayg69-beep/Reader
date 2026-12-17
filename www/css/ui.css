@@ -419,3 +419,8 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 .panel.modal.in { transform: translate(-50%, -50%); opacity: 1; }
 .panel.modal.right, .panel.modal.left { left: 50%; right: auto; border-radius: 28px; }
 .panel.modal .sheet-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
+
+/* ---------- текст на обложке: от корешка, с переносами и «…» внутри слова ---------- */
+.cover { padding-left: 22px; padding-right: 11px; }
+.cover .ph-wrap { width: 100%; min-width: 0; }
+.cover .ph-title, .cover .ph-author { max-width: 100%; min-width: 0; -webkit-hyphens: auto; hyphens: auto; overflow-wrap: anywhere; word-break: normal; text-wrap: balance; }
