@@ -9,6 +9,7 @@ import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
 import './glass-select.js';
+import { frostUrl } from './frost.js';
 import { applyLook, resolveTheme } from './appearance.js';
 import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 
@@ -323,16 +324,10 @@ function openSettings(page) {
 }
 
 // ============================================================ библиотека =====
-function placeholderColor(s) {
+function placeholderHue(s) {
   let h = 0;
   for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `hsl(${h} 50% 76%)`;
-}
-
-function placeholderInk(s) {
-  let h = 0;
-  for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360;
-  return `hsl(${h} 38% 24%)`;
+  return h;
 }
 
 async function makeThumb(url) {
@@ -377,8 +372,9 @@ async function renderLibrary() {
   for (const rec of list) {
     const cover = el(
       'div',
-      { class: 'cover', style: `--ph:${placeholderColor(rec.title + rec.id)};--phfg:${placeholderInk(rec.title + rec.id)}` },
+      { class: 'cover', style: `--ch:${placeholderHue(rec.title + rec.id)}` },
       rec.thumb ? el('img', { src: rec.thumb, alt: '' }) : el('div', { class: 'ph-title', text: rec.title }),
+      el('i', { class: 'frost', style: `background-image:${frostUrl(rec.title + rec.id)}` }),
       rec.percent > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(rec.percent * 100)}%` })) : null,
     );
     const open = el(

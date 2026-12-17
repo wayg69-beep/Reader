@@ -8,7 +8,7 @@ export const PRESETS = [
 ];
 export const LOOK_DEFAULTS = {
   uiHue1: 212, uiLit1: 60, uiHue2: 268, uiLit2: 64, uiPreset: 'ice',
-  uiSnowCaps: false, uiSnowFall: false, uiSnowRead: false, uiSnowDens: 60, uiTintOn: true, uiTint: 60,
+  uiSnowCaps: false, uiSnowFall: false, uiSnowRead: false, uiSnowDens: 60, uiTintOn: true, uiTint: 60, uiCovSat: 50, uiCovLit: 76, uiCovFrost: true,
 };
 
 const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -47,6 +47,11 @@ export function applyLook(S) {
     st.setProperty('--glass-strong', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 94)}% / .52)`);
     st.setProperty('--glass', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 96)}% / .38)`);
   }
+  const cs = +S.uiCovSat, cl = +S.uiCovLit;
+  st.setProperty('--cov-s', cs);
+  st.setProperty('--cov-l', cl);
+  st.setProperty('--cov-ink', cl >= 58 ? Math.max(14, cl - 54) : 94);
+  root.dataset.frost = S.uiCovFrost ? '1' : '0';
   root.dataset.snowcaps = S.uiSnowCaps ? '1' : '0';
   snow.set(!!S.uiSnowFall, S.uiSnowRead, S.uiSnowDens);
   return theme;
