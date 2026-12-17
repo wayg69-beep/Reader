@@ -72,6 +72,8 @@ export function lookPage(ctx, commit, rerender) {
     el('div', { class: 'set-section', text: 'Фон и стекло' }),
     sw('Акцент красит фон и панели', 'Стекло, настройки и фон приложения берут оттенок акцента', 'uiTintOn'),
     plain('Насыщенность тонировки', 'uiTint', 0, 100, pc),
+    plain('Яркость фона приложения', 'uiBgLit', 0, 100, pc),
+    plain('Насыщенность фона', 'uiBgSat', 0, 100, pc),
     el('div', { class: 'set-section', text: 'Обложки' }),
     plain('Насыщенность', 'uiCovSat', 0, 100, pc),
     plain('Яркость', 'uiCovLit', 30, 92, pc),

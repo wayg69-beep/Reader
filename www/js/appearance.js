@@ -8,7 +8,7 @@ export const PRESETS = [
 ];
 export const LOOK_DEFAULTS = {
   uiHue1: 212, uiLit1: 60, uiHue2: 268, uiLit2: 64, uiPreset: 'ice',
-  uiSnowCaps: false, uiSnowFall: false, uiSnowRead: false, uiSnowDens: 60, uiTintOn: true, uiTint: 60, uiCovSat: 50, uiCovLit: 76, uiCovFrost: true,
+  uiSnowCaps: false, uiSnowFall: false, uiSnowRead: false, uiSnowDens: 60, uiTintOn: true, uiTint: 60, uiCovSat: 50, uiCovLit: 76, uiCovFrost: true, uiBgLit: 55, uiBgSat: 55,
 };
 
 const mq = window.matchMedia ? matchMedia('(prefers-color-scheme: dark)') : null;
@@ -36,16 +36,17 @@ export function applyLook(S) {
   st.setProperty('--grad', `linear-gradient(135deg, ${accentOf(h1, l1)}, ${accentOf(h2, l2)})`);
   const k = S.uiTintOn === false ? 0 : Math.min(1, Math.max(0, (+S.uiTint || 0) / 100));
   const lp = (a, b) => Math.round(a + (b - a) * k);
+  const bl = Math.min(100, Math.max(0, +S.uiBgLit)) / 100, bs = S.uiTintOn === false ? 18 : Math.min(100, Math.max(0, +S.uiBgSat));
   if (theme === 'dark') {
-    st.setProperty('--ui-bg', `hsl(${h2} ${lp(26, 60)}% ${lp(5, 10)}%)`);
-    st.setProperty('--ui-card', `hsl(${h2} ${lp(20, 46)}% ${lp(13, 19)}%)`);
-    st.setProperty('--glass-strong', `hsl(${h2} ${lp(14, 55)}% ${lp(12, 20)}% / .34)`);
-    st.setProperty('--glass', `hsl(${h2} ${lp(16, 58)}% ${lp(22, 34)}% / .30)`);
+    st.setProperty('--ui-bg', `hsl(${h2} ${Math.round(18 + bs * 0.62)}% ${Math.round(4 + bl * 30)}%)`);
+    st.setProperty('--ui-card', `hsl(${h2} ${lp(30, 55)}% ${lp(14, 20)}%)`);
+    st.setProperty('--glass-strong', `hsl(${h2} ${lp(40, 70)}% ${lp(14, 22)}% / .20)`);
+    st.setProperty('--glass', `hsl(${h2} ${lp(40, 70)}% ${lp(24, 34)}% / .24)`);
   } else {
-    st.setProperty('--ui-bg', `hsl(${h2} ${lp(35, 80)}% ${lp(95, 90)}%)`);
+    st.setProperty('--ui-bg', `hsl(${h2} ${Math.round(25 + bs * 0.6)}% ${Math.round(78 + bl * 20)}%)`);
     st.setProperty('--ui-card', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 96)}%)`);
-    st.setProperty('--glass-strong', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 94)}% / .42)`);
-    st.setProperty('--glass', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 96)}% / .38)`);
+    st.setProperty('--glass-strong', `hsl(${h2} ${lp(40, 90)}% ${lp(98, 94)}% / .30)`);
+    st.setProperty('--glass', `hsl(${h2} ${lp(40, 90)}% ${lp(98, 96)}% / .34)`);
   }
   const cs = +S.uiCovSat, cl = +S.uiCovLit;
   st.setProperty('--cov-s', cs);
