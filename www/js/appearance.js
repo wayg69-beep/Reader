@@ -39,12 +39,12 @@ export function applyLook(S) {
   if (theme === 'dark') {
     st.setProperty('--ui-bg', `hsl(${h2} ${lp(26, 60)}% ${lp(5, 10)}%)`);
     st.setProperty('--ui-card', `hsl(${h2} ${lp(20, 46)}% ${lp(13, 19)}%)`);
-    st.setProperty('--glass-strong', `hsl(${h2} ${lp(14, 55)}% ${lp(12, 20)}% / .62)`);
+    st.setProperty('--glass-strong', `hsl(${h2} ${lp(14, 55)}% ${lp(12, 20)}% / .34)`);
     st.setProperty('--glass', `hsl(${h2} ${lp(16, 58)}% ${lp(22, 34)}% / .30)`);
   } else {
     st.setProperty('--ui-bg', `hsl(${h2} ${lp(35, 80)}% ${lp(95, 90)}%)`);
     st.setProperty('--ui-card', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 96)}%)`);
-    st.setProperty('--glass-strong', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 94)}% / .52)`);
+    st.setProperty('--glass-strong', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 94)}% / .42)`);
     st.setProperty('--glass', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 96)}% / .38)`);
   }
   const cs = +S.uiCovSat, cl = +S.uiCovLit;

@@ -9,7 +9,7 @@ import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
 import './glass-select.js';
-import { frostUrl } from './frost.js';
+import { frostEls } from './frost.js';
 import { applyLook, resolveTheme } from './appearance.js';
 import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 
@@ -142,6 +142,13 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     head.append(eye);
   }
   head.append(closeBtn);
+  const scrim = $('#panel-scrim') || el('div', { id: 'panel-scrim', class: 'panel-scrim' });
+  if (!scrim.isConnected) {
+    // тап за панелью только закрывает её и не доходит до книг и страницы
+    scrim.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); });
+    scrim.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); for (const s of ['left', 'right']) panels[s]?.close(); });
+    $('#panel-root').prepend(scrim);
+  }
   $('#panel-root').append(root);
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('in')));
   let closed = false;
@@ -166,6 +173,7 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     if (closed) return;
     closed = true;
     if (panels[side] === handle) panels[side] = null;
+    if (!panels.left && !panels.right) $('#panel-scrim')?.remove();
     root.classList.remove('in');
     setTimeout(() => root.remove(), 260);
     onClose?.();
@@ -374,7 +382,7 @@ async function renderLibrary() {
       'div',
       { class: 'cover', style: `--ch:${placeholderHue(rec.title + rec.id)}` },
       rec.thumb ? el('img', { src: rec.thumb, alt: '' }) : el('div', { class: 'ph-title', text: rec.title }),
-      el('i', { class: 'frost', style: `background-image:${frostUrl(rec.title + rec.id)}` }),
+      ...frostEls(rec.title + rec.id, el),
       rec.percent > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(rec.percent * 100)}%` })) : null,
     );
     const open = el(
