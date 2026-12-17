@@ -129,7 +129,9 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
   const head = el('div', { class: 'sheet-head' }, back ? backBtn : null, titleEl);
   // «side» — логическая роль (содержание / настройки); с включённым обменом панели выезжают с противоположных сторон
   const shown = document.documentElement.dataset.swap === '1' ? (side === 'left' ? 'right' : 'left') : side;
-  const root = el('aside', { class: 'panel ' + shown, role: 'dialog', 'aria-label': title }, head, body);
+  const inLib = !!$('#reader')?.hidden; // на главной настройки — отдельное окно по центру
+  const root = el('aside', { class: 'panel ' + shown + (inLib ? ' modal' : ''), role: 'dialog', 'aria-label': title }, head, body);
+  if (inLib) root.style.setProperty('--lib-top', Math.ceil(($('.lib-head')?.getBoundingClientRect().bottom || 90) + 8) + 'px');
   if (peek) {
     // «глазик»: пока держите палец, панель почти прозрачна — видно, как выглядит страница
     const eye = el('button', { class: 'icon-btn', 'aria-label': 'Подержать: посмотреть страницу сквозь панель' }, iconEl('i-eye'));
@@ -381,7 +383,10 @@ async function renderLibrary() {
     const cover = el(
       'div',
       { class: 'cover', style: `--ch:${placeholderHue(rec.title + rec.id)}` },
-      rec.thumb ? el('img', { src: rec.thumb, alt: '' }) : el('div', { class: 'ph-title', text: rec.title }),
+      rec.thumb
+        ? el('img', { src: rec.thumb, alt: '' })
+        : el('div', { class: 'ph-wrap' }, el('div', { class: 'ph-title', text: rec.title }), rec.author ? el('div', { class: 'ph-author', text: rec.author }) : null),
+      el('i', { class: 'spine' }),
       ...frostEls(rec.title + rec.id, el),
       rec.percent > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(rec.percent * 100)}%` })) : null,
     );
@@ -389,8 +394,6 @@ async function renderLibrary() {
       'button',
       { class: 'card-open', onclick: () => openBook(rec.id), 'aria-label': `Читать: ${rec.title}` },
       cover,
-      el('div', { class: 't', text: rec.title }),
-      rec.author ? el('div', { class: 'a', text: rec.author }) : null,
       el('div', { class: 'p', text: rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
     );
     const del = el(
