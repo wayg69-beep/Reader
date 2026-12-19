@@ -1,5 +1,6 @@
 // Разбор FictionBook 2 (FB2) в общую модель книги.
 import { esc, decodeText } from '../util.js';
+import { buildInfo, linesOf } from '../bookinfo.js';
 
 const kids = (e, name) => [...e.children].filter((c) => c.localName === name);
 const first = (e, name) => [...e.children].find((c) => c.localName === name) || null;
@@ -125,11 +126,23 @@ export function parseFB2(bytes, fileName = '') {
 
   const desc = first(root, 'description');
   const ti = desc && first(desc, 'title-info');
-  const title = clean(ti && first(ti, 'book-title')?.textContent) || fileName.replace(/\.[^.]+$/, '');
-  const author = ti ? kids(ti, 'author').map(authorName).filter(Boolean).join(', ') : '';
+  const rawTitle = clean(ti && first(ti, 'book-title')?.textContent);
+  let title = rawTitle || fileName.replace(/\.[^.]+$/, '');
+  let author = ti ? kids(ti, 'author').map(authorName).filter(Boolean).join(', ') : '';
   const lang = clean(ti && first(ti, 'lang')?.textContent) || 'ru';
   const annotation = ti && first(ti, 'annotation');
   const seq = ti && first(ti, 'sequence');
+
+  // --- карточка книги: фэндом, метки, описание из аннотации и первых абзацев -------------
+  let info = {};
+  try {
+    const b0 = kids(root, 'body').find((b) => !/^(notes|comments)$/i.test(b.getAttribute('name') || ''));
+    info = buildInfo(annotation ? linesOf(annotation, 200) : [], b0 ? linesOf(b0, 80) : [], { title: rawTitle, author });
+    if (info.titleHint) title = info.titleHint;
+    if (info.authorHint) author = info.authorHint;
+  } catch {
+    info = {};
+  }
 
   // --- картинки -------------------------------------------------------------
   const rawImages = new Map();
@@ -439,6 +452,7 @@ export function parseFB2(bytes, fileName = '') {
     format: 'fb2',
     title,
     author,
+    info,
     lang,
     cover: coverUrl,
     chapters: chapters.map((c) => ({ title: c.title, len: c.len })),

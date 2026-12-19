@@ -1,4 +1,5 @@
 // Разбор EPUB: container.xml → OPF → spine; оглавление из nav или NCX.
+import { buildInfo, linesOf } from '../bookinfo.js';
 import { decodeText, dirName, joinPath, safeDecodeURI, stripExt } from '../util.js';
 import { parseHtmlDoc, sanitizeTree } from './html.js';
 
@@ -37,7 +38,7 @@ export async function parseEPUB(zip, fileName = '') {
 
   // --- метаданные ----------------------------------------------------------------
   const title = textOf(byLocal(opf, 'title')[0]) || stripExt(fileName);
-  const author = byLocal(opf, 'creator').map(textOf).filter(Boolean).join(', ');
+  let author = byLocal(opf, 'creator').map(textOf).filter(Boolean).join(', ');
   const lang = textOf(byLocal(opf, 'language')[0]) || 'ru';
 
   // --- manifest / spine ---------------------------------------------------------
@@ -225,6 +226,37 @@ export async function parseEPUB(zip, fileName = '') {
     return html;
   }
 
+  // --- карточка книги: из Preface (AO3 и т. п.), описания в OPF и первых страниц -------------
+  let info = {};
+  try {
+    const lines = [];
+    for (let i = 0; i < Math.min(3, chapters.length); i++) {
+      const h = await loadChapter(i);
+      const d = new DOMParser().parseFromString('<body>' + h + '</body>', 'text/html');
+      lines.push(...linesOf(d.body, 80));
+    }
+    const odesc = byLocal(opf, 'description').map(textOf).filter(Boolean)[0];
+    const odoc = odesc ? new DOMParser().parseFromString(odesc, 'text/html') : null;
+    const olines = odoc ? linesOf(odoc.body, 40) : [];
+    info = buildInfo(lines, [], { title, author });
+    // AO3: «Summary» лежит отдельным блоком; если описания нет — берём из OPF
+    if (!info.desc) {
+      const si = lines.findIndex((l) => /^summary$/i.test(l));
+      if (si >= 0) {
+        const acc = [];
+        for (const l of lines.slice(si + 1)) {
+          if (/^(notes|see the end|chapter \d)/i.test(l)) break;
+          acc.push(l);
+        }
+        if (acc.length) info.desc = acc.join('\n');
+      }
+    }
+    if (!info.desc && olines.length) info.desc = olines.join('\n');
+    if (info.authorHint && !author) author = info.authorHint;
+  } catch {
+    info = {};
+  }
+
   const titleFor = (i) => {
     let best = null;
     for (const t of toc) if (t.ch <= i) best = t;
@@ -235,6 +267,7 @@ export async function parseEPUB(zip, fileName = '') {
     format: 'epub',
     title,
     author,
+    info,
     lang,
     cover: coverUrl,
     chapters: chapters.map((c) => ({ title: c.title, len: c.len })),
