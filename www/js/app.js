@@ -10,6 +10,7 @@ import { attachGestures } from './gestures.js';
 import * as native from './native.js';
 import './glass-select.js';
 import { frostEls } from './frost.js';
+import { hasInfo } from './bookinfo.js';
 import { applyLook, resolveTheme } from './appearance.js';
 import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 
@@ -371,6 +372,95 @@ function sortBooks(list) {
   return [...list].sort(by[libView.sort] || by.recent);
 }
 
+
+/** Обложка книги: своя картинка или цветная заглушка с названием и автором. */
+function coverEl(rec, withProgress = false) {
+  return el(
+    'div',
+    { class: 'cover', style: `--ch:${placeholderHue(rec.title + rec.id)}` },
+    rec.thumb
+      ? el('img', { src: rec.thumb, alt: '' })
+      : el('div', { class: 'ph-wrap' }, el('div', { class: 'ph-title', text: rec.title }), rec.author ? el('div', { class: 'ph-author', text: rec.author }) : null),
+    el('i', { class: 'spine' }),
+    ...frostEls(rec.title + rec.id, el),
+    withProgress && rec.percent > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(rec.percent * 100)}%` })) : null,
+  );
+}
+
+/** Карточка книги: описание из первых страниц, кнопки «Читать» и «Закрыть». */
+async function openCard(rec) {
+  const chips = (arr, cls) => el('div', { class: 'bc-chips ' + cls }, arr.map((t) => el('span', { class: 'bc-chip', text: t })));
+  const body = el('div', { class: 'bc-body' });
+  const head = el('div', { class: 'bc-head' });
+  const overlay = el('div', { class: 'overlay bookcard-ov', role: 'dialog', 'aria-modal': 'true', 'aria-label': rec.title });
+  let closed = false;
+  const remove = () => {
+    if (closed) return;
+    closed = true;
+    overlay.remove();
+    if (dirty) renderLibrary();
+  };
+  let dirty = false;
+  const read = el('button', { class: 'btn primary', onclick: () => { const i = layers.findIndex((l) => l.close === remove); if (i >= 0) layers.splice(i, 1); remove(); openBook(rec.id); } }, iconEl('i-book'), el('span', { text: 'Читать' }));
+  const close = el('button', { class: 'btn', onclick: () => closeTopLayer() }, el('span', { text: 'Закрыть' }));
+  const sheet = el('div', { class: 'sheet bookcard' }, el('div', { class: 'bc-scroll' }, head, body), el('div', { class: 'bc-actions' }, read, close));
+  overlay.append(sheet);
+  const openedAt = Date.now();
+  overlay.addEventListener('mousedown', (e) => {
+    if (e.target === overlay && Date.now() - openedAt > 350) closeTopLayer();
+  });
+  // тап за карточкой только закрывает её: книги под ней не нажимаются
+  overlay.addEventListener('click', (e) => {
+    if (e.target === overlay) e.stopPropagation();
+  });
+  $('#dialog-root').append(overlay);
+  pushLayer(remove, 'modal');
+
+  const render = () => {
+    const i = rec.info || {};
+    head.replaceChildren(
+      el('div', { class: 'bc-cover' }, coverEl(rec)),
+      el(
+        'div',
+        { class: 'bc-main' },
+        el('h2', { class: 'bc-title', text: rec.title }),
+        rec.author ? el('div', { class: 'bc-author', text: rec.author }) : null,
+        [i.size, i.parts ? `${i.parts} ${plural(+i.parts, 'часть', 'части', 'частей')}` : '', i.rating, i.status].filter(Boolean).length
+          ? chips([i.size, i.parts ? `${i.parts} ${plural(+i.parts, 'часть', 'части', 'частей')}` : '', i.rating, i.status].filter(Boolean), 'meta')
+          : null,
+        i.fandom?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: i.fandom.length > 1 ? 'Фэндомы' : 'Фэндом' }), chips(i.fandom, 'fandom')) : null,
+        i.pairing ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Пэйринг и персонажи' }), el('div', { class: 'bc-pairing', text: i.pairing })) : null,
+      ),
+    );
+    body.replaceChildren(
+      i.tags?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Метки' }), chips(i.tags, 'tags')) : null,
+      i.desc ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Описание' }), el('div', { class: 'bc-desc' }, i.desc.split('\n').map((p) => el('p', { text: p })))) : null,
+      !hasInfo(i) && rec.info ? el('div', { class: 'bc-empty', text: 'В начале книги нет описания.' }) : null,
+      !rec.info ? el('div', { class: 'bc-empty', text: 'Читаю начало книги…' }) : null,
+    );
+  };
+  render();
+
+  if (!rec.info) {
+    // старые записи библиотеки: один раз разбираем файл и запоминаем результат
+    try {
+      const blob = await library.getFile(rec.id);
+      if (blob) {
+        const book = await parseBook(rec.name, await blob.arrayBuffer());
+        rec.info = book.info || {};
+        if (book.title && book.title !== rec.title && /^(unknown|без названия)/i.test(rec.title)) { rec.title = book.title; dirty = true; }
+        if (book.author && book.author !== rec.author && (!rec.author || rec.author === 'knkshn')) { rec.author = book.author; dirty = true; }
+        book.dispose?.();
+        await library.save(rec);
+      } else rec.info = {};
+    } catch {
+      rec.info = {};
+    }
+    if (!closed) render();
+  }
+}
+const plural = (n, a, b, c) => ((n % 10 === 1 && n % 100 !== 11) ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
+
 async function renderLibrary() {
   const all = await library.list();
   const q = libView.q.trim().toLowerCase();
@@ -380,19 +470,10 @@ async function renderLibrary() {
   grid.replaceChildren();
   if (all.length && !list.length) grid.append(el('div', { class: 'empty-note', style: 'grid-column:1/-1', text: 'Ничего не найдено' }));
   for (const rec of list) {
-    const cover = el(
-      'div',
-      { class: 'cover', style: `--ch:${placeholderHue(rec.title + rec.id)}` },
-      rec.thumb
-        ? el('img', { src: rec.thumb, alt: '' })
-        : el('div', { class: 'ph-wrap' }, el('div', { class: 'ph-title', text: rec.title }), rec.author ? el('div', { class: 'ph-author', text: rec.author }) : null),
-      el('i', { class: 'spine' }),
-      ...frostEls(rec.title + rec.id, el),
-      rec.percent > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(rec.percent * 100)}%` })) : null,
-    );
+    const cover = coverEl(rec, true);
     const open = el(
       'button',
-      { class: 'card-open', onclick: () => openBook(rec.id), 'aria-label': `Читать: ${rec.title}` },
+      { class: 'card-open', onclick: () => openCard(rec), 'aria-label': `О книге: ${rec.title}` },
       cover,
       el('div', { class: 'p', text: rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
     );
@@ -444,6 +525,7 @@ async function addToLibrary(file, buffer) {
     percent: 0,
     bookmarks: [],
     thumb: await makeThumb(book.cover),
+    info: book.info || {},
   };
   let saved = true;
   try {
