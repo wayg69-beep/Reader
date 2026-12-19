@@ -418,7 +418,7 @@ async function openCard(rec) {
 
   const render = () => {
     const i = rec.info || {};
-    head.replaceChildren(
+    head.replaceChildren(...[
       el('div', { class: 'bc-cover' }, coverEl(rec)),
       el(
         'div',
@@ -431,13 +431,13 @@ async function openCard(rec) {
         i.fandom?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: i.fandom.length > 1 ? 'Фэндомы' : 'Фэндом' }), chips(i.fandom, 'fandom')) : null,
         i.pairing ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Пэйринг и персонажи' }), el('div', { class: 'bc-pairing', text: i.pairing })) : null,
       ),
-    );
+    ].filter(Boolean));
     body.replaceChildren(
-      i.tags?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Метки' }), chips(i.tags, 'tags')) : null,
+      ...[i.tags?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Метки' }), chips(i.tags, 'tags')) : null,
       i.desc ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Описание' }), el('div', { class: 'bc-desc' }, i.desc.split('\n').map((p) => el('p', { text: p })))) : null,
       !hasInfo(i) && rec.info ? el('div', { class: 'bc-empty', text: 'В начале книги нет описания.' }) : null,
       !rec.info ? el('div', { class: 'bc-empty', text: 'Читаю начало книги…' }) : null,
-    );
+    ].filter(Boolean));
   };
   render();
 
