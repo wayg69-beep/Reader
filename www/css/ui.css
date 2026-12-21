@@ -476,3 +476,17 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 .sheet.bookcard { animation: bc-in .22s cubic-bezier(.2, .8, .2, 1); }
 @keyframes bc-in { from { transform: translateY(16px) scale(.97); } }
 .panel.modal { opacity: 1; transition: transform .24s cubic-bezier(.2, .8, .2, 1); }
+
+/* размытие страницы за карточкой — отдельный слой РЯДОМ с карточкой, а не её родитель:
+   backdrop-filter у предка делает «корень фона», и стекло карточки перестаёт размывать страницу */
+.overlay.bookcard-ov { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+.bc-blur { position: absolute; inset: 0; pointer-events: none; background: rgba(8, 10, 26, .08);
+  -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); animation: bc-blur-in .34s ease-out both; }
+@keyframes bc-blur-in { from { opacity: 0; } }
+.sheet.bookcard { animation: bc-in .36s cubic-bezier(.22, 1, .36, 1) both; will-change: transform; }
+@keyframes bc-in { from { transform: translateY(26px) scale(.955); } }
+.overlay.bookcard-ov.out { pointer-events: none; }
+.overlay.bookcard-ov.out .bc-blur { animation: bc-blur-out .2s ease-in both; }
+.overlay.bookcard-ov.out .sheet.bookcard { animation: bc-out .2s ease-in both; }
+@keyframes bc-blur-out { to { opacity: 0; } }
+@keyframes bc-out { to { transform: translateY(14px) scale(.975); } }
