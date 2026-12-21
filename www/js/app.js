@@ -397,7 +397,8 @@ async function openCard(rec) {
   const remove = () => {
     if (closed) return;
     closed = true;
-    overlay.remove();
+    overlay.classList.add('out'); // короткий плавный уход, затем убираем
+    setTimeout(() => overlay.remove(), 200);
     if (dirty) renderLibrary();
   };
   let dirty = false;
@@ -419,7 +420,7 @@ async function openCard(rec) {
   );
   const x = el('button', { class: 'icon-btn bc-x', 'aria-label': 'Закрыть', onclick: () => closeTopLayer() }, iconEl('i-close'));
   const sheet = el('div', { class: 'sheet bookcard' }, x, el('div', { class: 'bc-scroll' }, head, body), el('div', { class: 'bc-actions' }, del, read));
-  overlay.append(sheet);
+  overlay.append(el('i', { class: 'bc-blur' }), sheet);
   const openedAt = Date.now();
   overlay.addEventListener('mousedown', (e) => {
     if (e.target === overlay && Date.now() - openedAt > 350) closeTopLayer();
