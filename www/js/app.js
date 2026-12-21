@@ -402,8 +402,23 @@ async function openCard(rec) {
   };
   let dirty = false;
   const read = el('button', { class: 'btn primary', onclick: () => { const i = layers.findIndex((l) => l.close === remove); if (i >= 0) layers.splice(i, 1); remove(); openBook(rec.id); } }, iconEl('i-book'), el('span', { text: 'Читать' }));
-  const close = el('button', { class: 'btn', onclick: () => closeTopLayer() }, el('span', { text: 'Закрыть' }));
-  const sheet = el('div', { class: 'sheet bookcard' }, el('div', { class: 'bc-scroll' }, head, body), el('div', { class: 'bc-actions' }, read, close));
+  const del = el(
+    'button',
+    {
+      class: 'btn bc-del',
+      'aria-label': 'Удалить из библиотеки',
+      onclick: async () => {
+        if (!confirm(`Удалить «${rec.title}» из библиотеки?`)) return;
+        await library.remove(rec.id);
+        dirty = true;
+        closeTopLayer();
+      },
+    },
+    iconEl('i-trash'),
+    el('span', { text: 'Удалить' }),
+  );
+  const x = el('button', { class: 'icon-btn bc-x', 'aria-label': 'Закрыть', onclick: () => closeTopLayer() }, iconEl('i-close'));
+  const sheet = el('div', { class: 'sheet bookcard' }, x, el('div', { class: 'bc-scroll' }, head, body), el('div', { class: 'bc-actions' }, del, read));
   overlay.append(sheet);
   const openedAt = Date.now();
   overlay.addEventListener('mousedown', (e) => {
@@ -477,21 +492,7 @@ async function renderLibrary() {
       cover,
       el('div', { class: 'p', text: rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
     );
-    const del = el(
-      'button',
-      {
-        class: 'card-del',
-        'aria-label': 'Удалить из библиотеки',
-        onclick: async (e) => {
-          e.stopPropagation();
-          if (!confirm(`Удалить «${rec.title}» из библиотеки?`)) return;
-          await library.remove(rec.id);
-          renderLibrary();
-        },
-      },
-      iconEl('i-trash'),
-    );
-    grid.append(el('div', { class: 'card' }, open, del));
+    grid.append(el('div', { class: 'card' }, open));
   }
   $('#empty').hidden = all.length > 0;
   $('#recent-title').hidden = all.length === 0;
