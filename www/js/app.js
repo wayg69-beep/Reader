@@ -398,8 +398,9 @@ async function openCard(rec) {
   const remove = () => {
     if (closed) return;
     closed = true;
-    overlay.classList.add('out'); // короткий плавный уход, затем убираем
-    setTimeout(() => { overlay.remove(); document.documentElement.classList.remove('modal-open'); }, 150);
+    // закрываем сразу и целиком: стекло, размытие и содержимое исчезают вместе
+    overlay.remove();
+    document.documentElement.classList.remove('modal-open');
     if (dirty) renderLibrary();
   };
   let dirty = false;
