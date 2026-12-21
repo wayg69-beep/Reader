@@ -100,7 +100,6 @@ const snow = (() => {
   }
   function frame(t) {
     raf = requestAnimationFrame(frame);
-    if (document.documentElement.classList.contains('modal-open')) { prev = t; return; } // под карточкой снег замирает — не пересчитываем размытие
     if (t - prev < 33) return;
     const dt = Math.min(0.06, (t - prev) / 1000 || 0.033); prev = t;
     if (!(++tick % 10)) {

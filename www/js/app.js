@@ -399,7 +399,7 @@ async function openCard(rec) {
     if (closed) return;
     closed = true;
     overlay.classList.add('out'); // короткий плавный уход, затем убираем
-    setTimeout(() => { overlay.remove(); document.documentElement.classList.remove('modal-open'); }, 200);
+    setTimeout(() => { overlay.remove(); document.documentElement.classList.remove('modal-open'); }, 150);
     if (dirty) renderLibrary();
   };
   let dirty = false;
