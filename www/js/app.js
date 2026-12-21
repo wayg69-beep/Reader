@@ -10,7 +10,8 @@ import { attachGestures } from './gestures.js';
 import * as native from './native.js';
 import './glass-select.js';
 import { frostEls } from './frost.js';
-import { hasInfo } from './bookinfo.js';
+import { hasInfo, quickFb2Info } from './bookinfo.js';
+import { decodeText } from './util.js';
 import { applyLook, resolveTheme } from './appearance.js';
 import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 
@@ -398,7 +399,7 @@ async function openCard(rec) {
     if (closed) return;
     closed = true;
     overlay.classList.add('out'); // короткий плавный уход, затем убираем
-    setTimeout(() => overlay.remove(), 200);
+    setTimeout(() => { overlay.remove(); document.documentElement.classList.remove('modal-open'); }, 200);
     if (dirty) renderLibrary();
   };
   let dirty = false;
@@ -430,6 +431,7 @@ async function openCard(rec) {
     if (e.target === overlay) e.stopPropagation();
   });
   $('#dialog-root').append(overlay);
+  document.documentElement.classList.add('modal-open');
   pushLayer(remove, 'modal');
 
   const render = () => {
@@ -458,15 +460,27 @@ async function openCard(rec) {
   render();
 
   if (!rec.info) {
-    // старые записи библиотеки: один раз разбираем файл и запоминаем результат
+    // старые записи библиотеки: один раз разбираем начало файла и запоминаем результат.
+    // Ждём конца анимации, чтобы не фризить первое открытие.
+    await new Promise((r) => setTimeout(r, 420));
     try {
+      if (closed) return;
       const blob = await library.getFile(rec.id);
       if (blob) {
-        const book = await parseBook(rec.name, await blob.arrayBuffer());
-        rec.info = book.info || {};
-        if (book.title && book.title !== rec.title && /^(unknown|без названия)/i.test(rec.title)) { rec.title = book.title; dirty = true; }
-        if (book.author && book.author !== rec.author && (!rec.author || rec.author === 'knkshn')) { rec.author = book.author; dirty = true; }
-        book.dispose?.();
+        let res = null;
+        if (/\.fb2$/i.test(rec.name)) {
+          const buf = new Uint8Array(await blob.slice(0, 500000).arrayBuffer());
+          res = quickFb2Info(decodeText(buf));
+        } else {
+          const book = await parseBook(rec.name, await blob.arrayBuffer());
+          res = { info: book.info || {}, title: book.title, author: book.author };
+          book.dispose?.();
+        }
+        rec.info = res.info || {};
+        const hint = rec.info.titleHint || res.title;
+        const ahint = rec.info.authorHint || res.author;
+        if (hint && hint !== rec.title && /^(unknown|без названия)/i.test(rec.title)) { rec.title = hint; dirty = true; }
+        if (ahint && ahint !== rec.author && (!rec.author || rec.author === 'knkshn')) { rec.author = ahint; dirty = true; }
         await library.save(rec);
       } else rec.info = {};
     } catch {
@@ -477,24 +491,41 @@ async function openCard(rec) {
 }
 const plural = (n, a, b, c) => ((n % 10 === 1 && n % 100 !== 11) ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
 
+const cardCache = new Map(); // id → { sig, el, rec }: карточки не пересоздаются при каждой перерисовке
+const hashOf = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+function cardFor(rec) {
+  const sig = `${rec.title}\n${rec.author || ''}\n${rec.thumb ? rec.thumb.length : 0}\n${rec.percent > 0 ? pct(rec.percent) : ''}`;
+  let c = cardCache.get(rec.id);
+  if (!c || c.sig !== sig) {
+    c = { sig, rec };
+    const open = el(
+      'button',
+      { class: 'card-open', onclick: () => openCard(c.rec), 'aria-label': `О книге: ${rec.title}` },
+      coverEl(rec, true),
+      el('div', { class: 'p', text: rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
+    );
+    // вариант снега на книге закреплён за файлом, а не за местом в списке
+    const h = hashOf(rec.id);
+    c.el = el('div', { class: 'card', 'data-sa': String(h % 5), 'data-sb': String((h >>> 8) % 7) }, open);
+    cardCache.set(rec.id, c);
+  }
+  c.rec = rec;
+  return c.el;
+}
+
 async function renderLibrary() {
   const all = await library.list();
   const q = libView.q.trim().toLowerCase();
   const list = sortBooks(all).filter((r) => !q || `${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q));
   $('#lib-tools').hidden = all.length === 0;
   const grid = $('#book-list');
-  grid.replaceChildren();
-  if (all.length && !list.length) grid.append(el('div', { class: 'empty-note', style: 'grid-column:1/-1', text: 'Ничего не найдено' }));
-  for (const rec of list) {
-    const cover = coverEl(rec, true);
-    const open = el(
-      'button',
-      { class: 'card-open', onclick: () => openCard(rec), 'aria-label': `О книге: ${rec.title}` },
-      cover,
-      el('div', { class: 'p', text: rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
-    );
-    grid.append(el('div', { class: 'card' }, open));
-  }
+  const ids = new Set(all.map((r) => r.id));
+  for (const id of cardCache.keys()) if (!ids.has(id)) cardCache.delete(id);
+  const next = list.map(cardFor);
+  if (all.length && !list.length) next.push(el('div', { class: 'empty-note', style: 'grid-column:1/-1', text: 'Ничего не найдено' }));
+  const cur = [...grid.children];
+  // если набор и порядок те же — DOM не трогаем вообще (узоры и картинки не перерисовываются)
+  if (cur.length !== next.length || cur.some((n, k) => n !== next[k])) grid.replaceChildren(...next);
   $('#empty').hidden = all.length > 0;
   $('#recent-title').hidden = all.length === 0;
 }

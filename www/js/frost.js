@@ -9,7 +9,7 @@ const N = 9;
 const PAIRS = [['tl', 'br'], ['tr', 'bl']];
 export function frostEls(seed, mk) {
   const r = rnd(seed + '❄');
-  const pair = PAIRS[Math.floor(r() * 2)];
+  const pair = [...PAIRS[Math.floor(r() * 2)]]; // копия: иначе общий массив переворачивается при каждой отрисовке и узоры «прыгают»
   if (r() > 0.5) pair.reverse();
   const a = 1 + Math.floor(r() * N);
   let b = 1 + Math.floor(r() * (N - 1));

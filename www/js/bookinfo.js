@@ -194,3 +194,21 @@ export function linesOf(el, limit = 120) {
 }
 
 export const hasInfo = (i) => !!i && !!(i.desc || i.fandom?.length || i.tags?.length || i.pairing);
+
+/** Быстрый разбор начала FB2 (первые сотни КБ) — без построения DOM всей книги. */
+export function quickFb2Info(xml) {
+  const tag = (s, t) => (new RegExp('<' + t + '[^>]*>([\\s\\S]*?)</' + t + '>', 'i').exec(s) || [])[1] || '';
+  const text = (s) => clean(s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'));
+  const desc = tag(xml, 'description');
+  const ti = tag(desc, 'title-info');
+  const title = text(tag(ti, 'book-title'));
+  const au = tag(ti, 'author');
+  const author = [tag(au, 'first-name'), tag(au, 'middle-name'), tag(au, 'last-name')].map(text).filter(Boolean).join(' ') || text(tag(au, 'nickname'));
+  const ann = tag(ti, 'annotation');
+  const para = (s) => (s.match(/<p[\s>][\s\S]*?<\/p>|<v[\s>][\s\S]*?<\/v>/gi) || []).map(text).filter(Boolean);
+  const annotation = ann ? para(ann) : [];
+  const bi = xml.search(/<body[\s>]/i);
+  const lead = bi >= 0 ? para(xml.slice(bi, bi + 60000)).slice(0, 80) : [];
+  const info = buildInfo(annotation, lead, { title, author });
+  return { info, title, author };
+}
