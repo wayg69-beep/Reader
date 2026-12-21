@@ -496,3 +496,12 @@ html.modal-open, html.modal-open body { overflow: hidden; overscroll-behavior: n
 html.modal-open #library { pointer-events: none; }
 .overlay.bookcard-ov { touch-action: none; overscroll-behavior: contain; }
 .bc-scroll { touch-action: pan-y; overscroll-behavior: contain; }
+
+/* анимация карточки: стеклянные слои (размытие) НЕ анимируются — это дорого и даёт лаги;
+   плавно появляется только содержимое, само стекло и размытие фона возникают сразу */
+.sheet.bookcard, .overlay.bookcard-ov.out .sheet.bookcard { animation: none; will-change: auto; }
+.bc-blur, .overlay.bookcard-ov.out .bc-blur { animation: none; }
+.bc-scroll, .bc-actions, .bc-x { animation: bc-content .24s ease-out both; }
+@keyframes bc-content { from { opacity: 0; transform: translateY(8px); } }
+.overlay.bookcard-ov.out .bc-scroll, .overlay.bookcard-ov.out .bc-actions, .overlay.bookcard-ov.out .bc-x { animation: bc-content-out .14s ease-in both; }
+@keyframes bc-content-out { to { opacity: 0; } }
