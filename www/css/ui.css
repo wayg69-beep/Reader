@@ -291,11 +291,11 @@ select:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc
   background: var(--s1) no-repeat 0 0 / 100% 100%;
   filter: drop-shadow(0 0 .5px var(--snow-edge)) drop-shadow(0 1.2px 1.2px var(--snow-edge));
 }
-:root[data-snowcaps="1"] .card:nth-child(5n+2)::before { left: auto; right: 18px; transform: scaleX(-1); width: 50%; }
-:root[data-snowcaps="1"] .card:nth-child(5n+3)::before { left: 22%; width: 52%; background-image: var(--s3); }
-:root[data-snowcaps="1"] .card:nth-child(5n+4)::before { left: 12px; right: 18px; width: auto; background-image: var(--s4); }
-:root[data-snowcaps="1"] .card:nth-child(5n)::before { left: auto; right: 16%; transform: scaleX(-1); width: 46%; background-image: var(--s2); }
-:root[data-snowcaps="1"] .card:nth-child(7n+1)::before { left: 12px; width: 40%; background-image: var(--s2); }
+:root[data-snowcaps="1"] .card[data-sa="2"]::before { left: auto; right: 18px; transform: scaleX(-1); width: 50%; }
+:root[data-snowcaps="1"] .card[data-sa="3"]::before { left: 22%; width: 52%; background-image: var(--s3); }
+:root[data-snowcaps="1"] .card[data-sa="4"]::before { left: 12px; right: 18px; width: auto; background-image: var(--s4); }
+:root[data-snowcaps="1"] .card[data-sa="0"]::before { left: auto; right: 16%; transform: scaleX(-1); width: 46%; background-image: var(--s2); }
+:root[data-snowcaps="1"] .card[data-sb="1"]::before { left: 12px; width: 40%; background-image: var(--s2); }
 
 /* морозный узор на обложках: общие картинки, два противоположных угла */
 .cover .frost { display: none; position: absolute; z-index: 1; aspect-ratio: 1; pointer-events: none; background: center / 100% 100% no-repeat; opacity: .85; }
@@ -490,3 +490,9 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 .overlay.bookcard-ov.out .sheet.bookcard { animation: bc-out .2s ease-in both; }
 @keyframes bc-blur-out { to { opacity: 0; } }
 @keyframes bc-out { to { transform: translateY(14px) scale(.975); } }
+
+/* пока открыта карточка, страница под ней не скроллится */
+html.modal-open, html.modal-open body { overflow: hidden; overscroll-behavior: none; }
+html.modal-open #library { pointer-events: none; }
+.overlay.bookcard-ov { touch-action: none; overscroll-behavior: contain; }
+.bc-scroll { touch-action: pan-y; overscroll-behavior: contain; }
