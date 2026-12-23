@@ -512,3 +512,8 @@ html.modal-open #library { pointer-events: none; }
 .overlay:not(.bookcard-ov) .sheet-head, .overlay:not(.bookcard-ov) .sheet-body { animation: bc-content .24s ease-out both; }
 .panel.modal .sheet-head, .panel.modal .sheet-body { animation: bc-content .24s ease-out both; }
 .panel.modal, .panel.modal.in { transition: none; transform: translate(-50%, -50%); }
+
+/* настройки на главной: за ними то же размытие и затемнение, что у карточки, жесты за окном заблокированы */
+.panel-scrim.blur { -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); background: rgba(8, 10, 26, .08); touch-action: none; }
+/* длинные списки в «Папке» — браузер не рисует то, что за краем экрана */
+.folder-list .chk { content-visibility: auto; contain-intrinsic-size: auto 54px; }
