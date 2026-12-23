@@ -100,7 +100,7 @@ function openSheet({ title, pad = false, onClose }) {
   const closeBtn = el('button', { class: 'icon-btn', 'aria-label': 'Закрыть', onclick: () => closeTopLayer() }, iconEl('i-close'));
   const titleEl = el('h2', { text: title });
   const sheet = el('div', { class: 'sheet' }, el('div', { class: 'sheet-head' }, titleEl, closeBtn), body);
-  overlay.append(sheet);
+  overlay.append(el('i', { class: 'bc-blur' }), sheet);
   const openedAt = Date.now();
   // после долгого тапа палец ещё на экране: игнорируем «закрывающий» клик сразу после открытия
   const outside = (e) => {
@@ -178,8 +178,11 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     closed = true;
     if (panels[side] === handle) panels[side] = null;
     if (!panels.left && !panels.right) $('#panel-scrim')?.remove();
-    root.classList.remove('in');
-    setTimeout(() => root.remove(), 260);
+    if (root.classList.contains('modal')) root.remove(); // окно по центру: без анимации закрытия (стекло с размытием дорого двигать)
+    else {
+      root.classList.remove('in');
+      setTimeout(() => root.remove(), 260);
+    }
     onClose?.();
   };
   panels[side] = handle;
@@ -664,6 +667,7 @@ const setFolders = (list) => prefs.set('booksFolders', list);
 const badName = (n) => !n || /^(msf:)?\d+$/.test(n) || /^[a-z]+:\d+$/i.test(n);
 
 /** При каждом заходе в приложение смотрим, не появились ли в выбранных папках новые книги. */
+const folderCache = new Map(); // uri → список файлов из прошлого просмотра папки
 let folderChecking = false;
 async function checkFolder() {
   const banner = $('#folder-banner');
@@ -682,6 +686,7 @@ async function checkFolder() {
     for (const cur of folders) {
       const r = await native.listFolder(cur.uri);
       if (!r?.files) continue;
+      folderCache.set(cur.uri, r.files);
       const mine = r.files.filter((f) => {
         const key = f.name + ':' + f.size;
         if (!BOOK_EXT.test(f.name) || seen.has(key) || taken.has(key)) return false;
@@ -759,24 +764,20 @@ async function openFolder() {
       ),
     );
   };
-  async function scan(cur) {
-    body.replaceChildren(el('p', { text: 'Ищу книги…' }));
-    const r = await native.listFolder(cur.uri);
-    if (!r || !r.files) {
-      body.replaceChildren(el('p', { text: 'Не удалось прочитать папку. Уберите её и добавьте заново.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
-      return;
-    }
+  const sig = (fs) => fs.map((f) => f.name + ':' + f.size).join('|');
+  async function show(cur, files) {
     const known = await library.list();
     const has = (f) => known.some((k) => k.name === f.name && k.size === f.size);
-    const files = r.files.filter((f) => BOOK_EXT.test(f.name));
-    body.replaceChildren();
-    if (!files.length) {
-      body.append(el('p', { text: 'В папке нет книг подходящих форматов.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+    const list0 = files.filter((f) => BOOK_EXT.test(f.name));
+    const nodes = [];
+    if (!list0.length) {
+      nodes.push(el('p', { text: 'В папке нет книг подходящих форматов.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+      body.replaceChildren(...nodes);
       return;
     }
     const checks = [];
     const list = el('div', { class: 'folder-list' });
-    for (const f of files) {
+    for (const f of list0) {
       const input = el('input', { type: 'checkbox', checked: !has(f) });
       checks.push({ f, input });
       list.append(el('label', { class: 'chk' }, input, el('span', { text: f.name + (has(f) ? ' (уже в библиотеке)' : '') })));
@@ -787,15 +788,30 @@ async function openFolder() {
       sheet.close();
       await addFolderFiles(chosen);
     } }, 'Добавить выбранные');
-    body.append(
-      el('p', { text: `Папка «${cur.name}», найдено книг: ${files.length}` }),
+    body.replaceChildren(
+      el('p', { text: `Папка «${cur.name}», найдено книг: ${list0.length}` }),
       el('div', { class: 'set-actions tight' }, addBtn, el('button', { class: 'btn', onclick: () => checks.forEach((c) => (c.input.checked = true)) }, 'Выбрать все'), el('button', { class: 'btn', onclick: draw }, 'Назад')),
       list,
     );
   }
-  await draw();
+  async function scan(cur) {
+    const cached = folderCache.get(cur.uri);
+    // есть прошлый список — показываем его сразу, свежий подгружаем тихо; нет — одна строка «Ищу книги…»
+    if (cached) await show(cur, cached);
+    else body.replaceChildren(el('p', { text: 'Ищу книги…' }));
+    const r = await native.listFolder(cur.uri);
+    if (!body.isConnected) return;
+    if (!r || !r.files) {
+      if (!cached) body.replaceChildren(el('p', { text: 'Не удалось прочитать папку. Уберите её и добавьте заново.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+      return;
+    }
+    folderCache.set(cur.uri, r.files);
+    if (!cached || sig(cached) !== sig(r.files)) await show(cur, r.files);
+  }
   const only = getFolders();
-  if (only.length === 1) scan(only[0]);
+  // одна папка — сразу её содержимое, без промежуточного экрана; «Назад» ведёт к списку папок
+  if (only.length === 1) await scan(only[0]);
+  else await draw();
 }
 
 async function openBook(id) {
