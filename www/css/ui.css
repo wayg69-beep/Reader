@@ -333,7 +333,7 @@ select:focus { outline: none; box-shadow: 0 0 0 2px color-mix(in srgb, var(--acc
 .gsel-opt[aria-selected="true"]::after { background: var(--accent2); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.500 12.500l4.200 4.200 8.800-9'/%3E%3C/svg%3E") center / contain no-repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.500 12.500l4.200 4.200 8.800-9'/%3E%3C/svg%3E") center / contain no-repeat; }
 
 /* ---------- настоящее стекло: прозрачное, но читаемое (подложка затемняется/осветляется) ---------- */
-:root[data-theme="dark"] .panel:not(.modal), :root[data-theme="dark"] .sheet:not(.bookcard), :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
+:root[data-theme="dark"] .panel, :root[data-theme="dark"] .sheet, :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
   -webkit-backdrop-filter: blur(34px) saturate(1.9) brightness(.62); backdrop-filter: blur(34px) saturate(1.9) brightness(.62);
 }
 :root[data-theme="light"] .panel, :root[data-theme="light"] .sheet, :root[data-theme="light"] .bar, :root[data-theme="light"] #note, :root[data-theme="light"] .gsel-pop {
@@ -367,7 +367,7 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
     linear-gradient(150deg, hsl(var(--h2) 100% 88% / .20), hsl(var(--h2) 100% 88% / .02) 40%, transparent 64%),
     var(--glass-strong);
 }
-:root[data-theme="dark"] .panel:not(.modal), :root[data-theme="dark"] .sheet:not(.bookcard), :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
+:root[data-theme="dark"] .panel, :root[data-theme="dark"] .sheet, :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
   -webkit-backdrop-filter: blur(18px) saturate(1.8) brightness(.66); backdrop-filter: blur(18px) saturate(1.8) brightness(.66);
 }
 :root[data-theme="light"] .panel, :root[data-theme="light"] .sheet, :root[data-theme="light"] .bar, :root[data-theme="light"] #note, :root[data-theme="light"] .gsel-pop {
@@ -384,7 +384,7 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 :root[data-theme="light"] .lib-head { -webkit-backdrop-filter: blur(22px) saturate(1.7) brightness(1.06); backdrop-filter: blur(22px) saturate(1.7) brightness(1.06); }
 
 /* ---------- стекло, заметное и на тёмной ровной странице: матовое, светлее фона, с рамкой света ---------- */
-:root[data-theme="dark"] .panel:not(.modal), :root[data-theme="dark"] .sheet:not(.bookcard), :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
+:root[data-theme="dark"] .panel, :root[data-theme="dark"] .sheet, :root[data-theme="dark"] .bar, :root[data-theme="dark"] #note, :root[data-theme="dark"] .gsel-pop {
   -webkit-backdrop-filter: blur(16px) saturate(1.9) brightness(1.25); backdrop-filter: blur(16px) saturate(1.9) brightness(1.25);
   background:
     radial-gradient(80% 45% at 0% 0%, hsl(var(--h1) 95% 66% / .34), transparent 74%),
@@ -505,3 +505,10 @@ html.modal-open #library { pointer-events: none; }
 @keyframes bc-content { from { opacity: 0; transform: translateY(8px); } }
 .overlay.bookcard-ov.out .bc-scroll, .overlay.bookcard-ov.out .bc-actions, .overlay.bookcard-ov.out .bc-x { animation: bc-content-out .14s ease-in both; }
 @keyframes bc-content-out { to { opacity: 0; } }
+
+/* все диалоги — одно стекло: фон страницы размывает отдельный слой рядом, предок без backdrop-filter и затемнения */
+.overlay { background: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; animation: none; }
+.overlay .sheet { animation: none; }
+.overlay:not(.bookcard-ov) .sheet-head, .overlay:not(.bookcard-ov) .sheet-body { animation: bc-content .24s ease-out both; }
+.panel.modal .sheet-head, .panel.modal .sheet-body { animation: bc-content .24s ease-out both; }
+.panel.modal, .panel.modal.in { transition: none; transform: translate(-50%, -50%); }
