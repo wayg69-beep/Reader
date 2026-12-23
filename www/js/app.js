@@ -146,6 +146,7 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     head.append(eye);
   }
   head.append(closeBtn);
+  const inLib2 = !!$('#reader')?.hidden;
   const scrim = $('#panel-scrim') || el('div', { id: 'panel-scrim', class: 'panel-scrim' });
   if (!scrim.isConnected) {
     // тап за панелью только закрывает её и не доходит до книг и страницы
@@ -153,6 +154,8 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     scrim.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); for (const s of ['left', 'right']) panels[s]?.close(); });
     $('#panel-root').prepend(scrim);
   }
+  scrim.classList.toggle('blur', inLib2);
+  if (inLib2) document.documentElement.classList.add('modal-open');
   $('#panel-root').append(root);
   requestAnimationFrame(() => requestAnimationFrame(() => root.classList.add('in')));
   let closed = false;
@@ -178,6 +181,7 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
     closed = true;
     if (panels[side] === handle) panels[side] = null;
     if (!panels.left && !panels.right) $('#panel-scrim')?.remove();
+    if (root.classList.contains('modal')) document.documentElement.classList.remove('modal-open');
     if (root.classList.contains('modal')) root.remove(); // окно по центру: без анимации закрытия (стекло с размытием дорого двигать)
     else {
       root.classList.remove('in');
@@ -495,6 +499,7 @@ async function openCard(rec) {
 }
 const plural = (n, a, b, c) => ((n % 10 === 1 && n % 100 !== 11) ? a : n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 10 || n % 100 >= 20) ? b : c);
 
+let libRecs = []; // последний список записей: нужен диалогам, чтобы не ждать базу
 const cardCache = new Map(); // id → { sig, el, rec }: карточки не пересоздаются при каждой перерисовке
 const hashOf = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 function cardFor(rec) {
@@ -519,6 +524,7 @@ function cardFor(rec) {
 
 async function renderLibrary() {
   const all = await library.list();
+  libRecs = all;
   const q = libView.q.trim().toLowerCase();
   const list = sortBooks(all).filter((r) => !q || `${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q));
   $('#lib-tools').hidden = all.length === 0;
@@ -765,8 +771,8 @@ async function openFolder() {
     );
   };
   const sig = (fs) => fs.map((f) => f.name + ':' + f.size).join('|');
-  async function show(cur, files) {
-    const known = await library.list();
+  function show(cur, files) {
+    const known = libRecs;
     const has = (f) => known.some((k) => k.name === f.name && k.size === f.size);
     const list0 = files.filter((f) => BOOK_EXT.test(f.name));
     const nodes = [];
@@ -797,7 +803,7 @@ async function openFolder() {
   async function scan(cur) {
     const cached = folderCache.get(cur.uri);
     // есть прошлый список — показываем его сразу, свежий подгружаем тихо; нет — одна строка «Ищу книги…»
-    if (cached) await show(cur, cached);
+    if (cached) show(cur, cached);
     else body.replaceChildren(el('p', { text: 'Ищу книги…' }));
     const r = await native.listFolder(cur.uri);
     if (!body.isConnected) return;
@@ -806,7 +812,7 @@ async function openFolder() {
       return;
     }
     folderCache.set(cur.uri, r.files);
-    if (!cached || sig(cached) !== sig(r.files)) await show(cur, r.files);
+    if (!cached || sig(cached) !== sig(r.files)) show(cur, r.files);
   }
   const only = getFolders();
   // одна папка — сразу её содержимое, без промежуточного экрана; «Назад» ведёт к списку папок
