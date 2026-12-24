@@ -11,6 +11,7 @@ import * as native from './native.js';
 import './glass-select.js';
 import { frostEls } from './frost.js';
 import { hasInfo, quickFb2Info } from './bookinfo.js';
+import { PageIndexer, layoutKey, putPages, totalChars, pagesOf, charsPerPage } from './pageindex.js';
 import { decodeText } from './util.js';
 import { applyLook, resolveTheme } from './appearance.js';
 import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
@@ -367,7 +368,21 @@ async function makeThumb(url) {
   }
 }
 
-const libView = { q: '', sort: prefs.get('libSort', 'recent') };
+const libView = { q: '', sort: prefs.get('libSort', 'recent'), pages: prefs.get('libFPages', []), fandoms: prefs.get('libFFandoms', []) };
+const P_RANGES = [['p1', 'до 50', 0, 50], ['p2', '50–150', 50, 150], ['p3', '150–400', 150, 400], ['p4', '400+', 400, Infinity]];
+const fkey = (x) => String(x).trim().toLowerCase().replace(/ё/g, 'е');
+const filterCount = () => (libView.pages.length ? 1 : 0) + (libView.fandoms.length ? 1 : 0);
+const indexer = new PageIndexer({
+  reader,
+  readerHidden: () => readerEl.hidden,
+  onProgress: (d, t) => { idxProgress = t ? [d, t] : null; filterInfo?.(); },
+  onIndexed: () => { if (filterCount() || filterUi) refreshLibLater(); },
+});
+let idxProgress = null;
+let filterInfo = null; // обновляет подпись в окне фильтров
+let filterUi = false;
+let refreshTimer = 0;
+const refreshLibLater = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => renderLibrary(), 700); };
 const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
 function sortBooks(list) {
   const by = {
@@ -526,13 +541,27 @@ async function renderLibrary() {
   const all = await library.list();
   libRecs = all;
   const q = libView.q.trim().toLowerCase();
-  const list = sortBooks(all).filter((r) => !q || `${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q));
+  const key = layoutKey(reader.s || {});
+  const cpp = charsPerPage(all, key);
+  const fset = new Set(libView.fandoms);
+  const prs = P_RANGES.filter((x) => libView.pages.includes(x[0]));
+  const list = sortBooks(all).filter((r) => {
+    if (q && !`${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q)) return false;
+    if (prs.length) {
+      const pg = pagesOf(r, key, cpp);
+      if (!pg || !prs.some((x) => pg.n >= x[2] && pg.n < x[3])) return false;
+    }
+    if (fset.size && !(r.info?.fandom || []).some((f) => fset.has(fkey(f)))) return false;
+    return true;
+  });
+  $('#btn-filter').classList.toggle('active', filterCount() > 0);
+  $('#btn-filter').dataset.n = filterCount() || '';
   $('#lib-tools').hidden = all.length === 0;
   const grid = $('#book-list');
   const ids = new Set(all.map((r) => r.id));
   for (const id of cardCache.keys()) if (!ids.has(id)) cardCache.delete(id);
   const next = list.map(cardFor);
-  if (all.length && !list.length) next.push(el('div', { class: 'empty-note', style: 'grid-column:1/-1', text: 'Ничего не найдено' }));
+  if (all.length && !list.length) next.push(el('div', { class: 'empty-note', style: 'grid-column:1/-1', text: filterCount() ? 'Нет книг под выбранные фильтры' : 'Ничего не найдено' }));
   const cur = [...grid.children];
   // если набор и порядок те же — DOM не трогаем вообще (узоры и картинки не перерисовываются)
   if (cur.length !== next.length || cur.some((n, k) => n !== next[k])) grid.replaceChildren(...next);
@@ -626,6 +655,7 @@ async function importFiles(files) {
     hideLoading();
   }
   await renderLibrary();
+  indexer.kick();
   toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed.length ? `, не удалось: ${failed.length}` : ''}`, 4500);
 }
 
@@ -654,6 +684,7 @@ async function addFolderFiles(chosen) {
   }
   hideLoading();
   await renderLibrary();
+  indexer.kick();
   checkFolder();
   toast(`Добавлено: ${added}${skipped ? `, уже были: ${skipped}` : ''}${failed ? `, не удалось: ${failed}` : ''}`, 4500);
 }
@@ -719,6 +750,82 @@ async function checkFolder() {
   } finally {
     folderChecking = false;
   }
+}
+
+function openFilters() {
+  const sheet = openSheet({ title: 'Фильтры', pad: true, onClose: () => { filterUi = false; filterInfo = null; } });
+  filterUi = true;
+  const body = sheet.body;
+  body.classList.add('filters');
+  const save = () => {
+    prefs.set('libFPages', libView.pages);
+    prefs.set('libFFandoms', libView.fandoms);
+    renderLibrary();
+    paint();
+  };
+  const note = el('p', { class: 'flt-note' });
+  const pagesBox = el('div', { class: 'bc-chips flt-chips' });
+  const fandomBox = el('div', { class: 'bc-chips flt-chips fandom flt-scroll' });
+  const search = el('input', { type: 'search', class: 'flt-search', placeholder: 'Найти фандом', autocomplete: 'off', 'aria-label': 'Найти фандом' });
+  const clear = el('button', { class: 'btn', onclick: () => { libView.pages = []; libView.fandoms = []; save(); } }, 'Сбросить');
+  const done = el('button', { class: 'btn primary', onclick: () => sheet.close() }, 'Готово');
+  body.append(
+    note,
+    el('div', { class: 'bc-label', text: 'Страницы' }), pagesBox,
+    el('div', { class: 'bc-label', text: 'Фандомы' }), search, fandomBox,
+    el('div', { class: 'set-actions tight' }, clear, done),
+  );
+  const toggle = (arr, id) => { const i = arr.indexOf(id); if (i < 0) arr.push(id); else arr.splice(i, 1); };
+  function paint() {
+    const key = layoutKey(reader.s || {});
+    const cpp = charsPerPage(libRecs, key);
+    // сколько книг в каждом диапазоне (с учётом выбранных фандомов — фильтры работают вместе)
+    const fset = new Set(libView.fandoms);
+    const byFandom = (r) => !fset.size || (r.info?.fandom || []).some((f) => fset.has(fkey(f)));
+    const cnt = Object.fromEntries(P_RANGES.map((x) => [x[0], 0]));
+    let unknown = 0, approx = 0;
+    for (const r of libRecs) {
+      const pg = pagesOf(r, key, cpp);
+      if (!pg) { unknown++; continue; }
+      if (pg.approx) approx++;
+      if (!byFandom(r)) continue;
+      const x = P_RANGES.find((q) => pg.n >= q[2] && pg.n < q[3]);
+      if (x) cnt[x[0]]++;
+    }
+    pagesBox.replaceChildren(...P_RANGES.map((x) => el('button', {
+      class: 'bc-chip flt-chip' + (libView.pages.includes(x[0]) ? ' on' : ''),
+      onclick: () => { toggle(libView.pages, x[0]); save(); },
+    }, `${x[1]} стр.`, el('small', { text: String(cnt[x[0]]) }))));
+    // фандомы, которые знает читалка: из описаний книг; с учётом выбранных страниц
+    const prs = P_RANGES.filter((x) => libView.pages.includes(x[0]));
+    const byPages = (r) => { if (!prs.length) return true; const pg = pagesOf(r, key, cpp); return !!pg && prs.some((x) => pg.n >= x[2] && pg.n < x[3]); };
+    const map = new Map();
+    for (const r of libRecs) {
+      if (!byPages(r)) continue;
+      for (const f of new Set((r.info?.fandom || []).map(fkey))) {
+        const name = (r.info.fandom || []).find((x) => fkey(x) === f);
+        const e = map.get(f) || { name, n: 0 };
+        e.n++;
+        map.set(f, e);
+      }
+    }
+    for (const f of libView.fandoms) if (!map.has(f)) map.set(f, { name: f, n: 0 });
+    const q = fkey(search.value);
+    const items = [...map.entries()].filter(([k]) => !q || k.includes(q) || libView.fandoms.includes(k)).sort((a, b) => b[1].n - a[1].n || collator.compare(a[1].name, b[1].name));
+    fandomBox.replaceChildren(...(items.length ? items.map(([k, e]) => el('button', {
+      class: 'bc-chip flt-chip' + (libView.fandoms.includes(k) ? ' on' : ''),
+      onclick: () => { toggle(libView.fandoms, k); save(); },
+    }, e.name, el('small', { text: String(e.n) }))) : [el('span', { class: 'flt-empty', text: 'Фандомов пока нет' })]));
+    const bits = [];
+    if (idxProgress) bits.push(`Считаю страницы: ${idxProgress[0]} из ${idxProgress[1]}`);
+    else if (unknown) bits.push(`Не разобрано книг: ${unknown}`);
+    if (approx && !idxProgress) bits.push(`у ${approx} число страниц примерное — станет точным после открытия`);
+    note.textContent = bits.join(' · ');
+    note.hidden = !bits.length;
+  }
+  filterInfo = paint;
+  search.addEventListener('input', paint);
+  paint();
 }
 
 async function openFolder() {
@@ -891,6 +998,7 @@ function closeReader() {
   $('#note').hidden = true;
   updateWakeLock();
   renderLibrary();
+  setTimeout(() => indexer.kick(), 1500);
 }
 
 // «25/367 · 6,8%»: номер страницы по всей книге (колонка = страница) и процент
@@ -907,6 +1015,14 @@ function setSeek(frac) {
 let tocPagesRefresh = null;
 function onPagesCounted() {
   if (!state.rec || readerEl.hidden) return;
+  if (reader.pc.done && reader.pc.total && state.book?.chapters && reader.s) {
+    // читалка сосчитала всю книгу при текущей вёрстке — запоминаем для библиотеки (прежние результаты остаются)
+    const key = layoutKey(reader.s), rec = state.rec;
+    if (rec.pg?.[0]?.k !== key || rec.pg[0].n !== reader.pc.total) {
+      putPages(rec, key, reader.pc.total, totalChars(state.book));
+      library.save(rec).catch(() => {});
+    }
+  }
   if (state.menu && !$('#seek').matches(':active')) setSeek(reader.percent());
   tocPagesRefresh?.();
 }
@@ -1644,6 +1760,7 @@ $('#file-input').addEventListener('change', (e) => {
   if (files.length) importFiles(files);
 });
 $('#btn-folder').addEventListener('click', () => openFolder());
+$('#btn-filter').addEventListener('click', () => openFilters());
 $('#lib-search').addEventListener('input', (e) => {
   libView.q = e.target.value;
   renderLibrary();
@@ -1853,6 +1970,7 @@ if ('serviceWorker' in navigator && !window.Capacitor && location.protocol.start
   await loadUserFonts();
   applyAll();
   await renderLibrary();
+  setTimeout(() => indexer.kick(), 3000);
   checkFolder();
   if (library.inMemory) toast('Хранилище браузера недоступно: библиотека будет работать только до закрытия страницы', 5000);
   window.__alreader = { reader, state, cfg }; // удобно для отладки в консоли

@@ -1505,7 +1505,7 @@ function linkify(root) {
 }
 
 /** Часть настроек, от которой зависит разбивка на страницы. */
-function layoutSig(s) {
+export function layoutSig(s) {
   return JSON.stringify([
     s.mode, s.fontFamily, s.fontSize, s.weight, s.bold, s.italic, s.lineHeight, s.letterSpacing, s.wordSpacing,
     s.marginTop, s.marginBottom, s.marginLeft, s.marginRight, s.columns, s.colGap, s.align, s.hyphens, s.indent,
