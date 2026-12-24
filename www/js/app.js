@@ -371,10 +371,11 @@ async function makeThumb(url) {
   }
 }
 
-const libView = { q: '', sort: prefs.get('libSort', 'recent'), pages: prefs.get('libFPages', []), fandoms: prefs.get('libFFandoms', []) };
-const P_RANGES = [['p1', 'до 50', 0, 50], ['p2', '50–150', 50, 150], ['p3', '150–400', 150, 400], ['p4', '400+', 400, Infinity]];
+const libView = { q: '', sort: prefs.get('libSort', 'recent'), range: prefs.get('libFRange', null), fandoms: prefs.get('libFFandoms', []) };
+// libView.range = [от, до|null]: null вместо «до» — без верхней границы
+const inRange = (n) => { const r = libView.range; return !r || (n >= r[0] && (r[1] == null || n <= r[1])); };
 const fkey = (x) => String(x).trim().toLowerCase().replace(/ё/g, 'е');
-const filterCount = () => (libView.pages.length ? 1 : 0) + (libView.fandoms.length ? 1 : 0);
+const filterCount = () => (libView.range ? 1 : 0) + (libView.fandoms.length ? 1 : 0);
 const indexer = new PageIndexer({
   reader,
   readerHidden: () => readerEl.hidden,
@@ -547,12 +548,11 @@ async function renderLibrary() {
   const key = layoutKey(reader.s || {});
   const cpp = charsPerPage(all, key);
   const fset = new Set(libView.fandoms);
-  const prs = P_RANGES.filter((x) => libView.pages.includes(x[0]));
   const list = sortBooks(all).filter((r) => {
     if (q && !`${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q)) return false;
-    if (prs.length) {
+    if (libView.range) {
       const pg = pagesOf(r, key, cpp);
-      if (!pg || !prs.some((x) => pg.n >= x[2] && pg.n < x[3])) return false;
+      if (!pg || !inRange(pg.n)) return false;
     }
     if (fset.size && !(r.info?.fandom || []).some((f) => fset.has(fkey(f)))) return false;
     return true;
@@ -755,53 +755,119 @@ async function checkFolder() {
   }
 }
 
+// двойной ползунок: шкала корневая (короткие книги не слипаются), «магниты» на контрольных значениях, но выбрать можно любое
+function rangeSlider(max, init, onInput, onDone) {
+  const pos = (v) => Math.sqrt(Math.max(0, v) / max);
+  const val = (p) => Math.round(p * p * max);
+  let ticks = [0, 50, 100, 200, 400, 800, 1600, 3200].filter((t) => t < max * 0.85);
+  ticks.push(max);
+  let lo = init ? Math.min(init[0], max) : 0;
+  let hi = init && init[1] != null ? Math.min(init[1], max) : max;
+  const label = el('div', { class: 'rs-label' });
+  const fill = el('i', { class: 'rs-fill' });
+  const tLo = el('button', { class: 'rs-thumb', 'aria-label': 'Минимум страниц', type: 'button' });
+  const tHi = el('button', { class: 'rs-thumb', 'aria-label': 'Максимум страниц', type: 'button' });
+  const track = el('div', { class: 'rs-track' }, fill, tLo, tHi);
+  const tickEls = ticks.map((t) => el('span', { class: 'rs-tick', style: `left:${pos(t) * 100}%`, text: String(t) }));
+  const dots = ticks.map((t) => el('i', { class: 'rs-dot', style: `left:${pos(t) * 100}%` }));
+  track.append(...dots);
+  const box = el('div', { class: 'rs' }, label, track, el('div', { class: 'rs-ticks' }, ...tickEls));
+  const draw = () => {
+    tLo.style.left = pos(lo) * 100 + '%';
+    tHi.style.left = pos(hi) * 100 + '%';
+    fill.style.left = pos(lo) * 100 + '%';
+    fill.style.width = (pos(hi) - pos(lo)) * 100 + '%';
+    label.textContent = lo <= 0 && hi >= max ? 'Любое количество страниц' : `${lo} – ${hi >= max ? max + '+' : hi} стр.`;
+  };
+  const drag = (thumb, isLo) => {
+    thumb.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      thumb.setPointerCapture(e.pointerId);
+      const rect = track.getBoundingClientRect();
+      const move = (ev) => {
+        const x = Math.min(rect.width, Math.max(0, ev.clientX - rect.left));
+        let v = val(x / rect.width);
+        for (const t of ticks) if (Math.abs(pos(t) * rect.width - x) < 11) { v = t; break; }
+        if (isLo) lo = Math.min(v, hi);
+        else hi = Math.max(v, lo);
+        draw();
+        onInput(lo, hi);
+      };
+      const up = () => {
+        thumb.removeEventListener('pointermove', move);
+        thumb.removeEventListener('pointerup', up);
+        thumb.removeEventListener('pointercancel', up);
+        onDone(lo, hi);
+      };
+      thumb.addEventListener('pointermove', move);
+      thumb.addEventListener('pointerup', up);
+      thumb.addEventListener('pointercancel', up);
+    });
+    thumb.addEventListener('keydown', (e) => {
+      const d = e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : 0;
+      if (!d) return;
+      const step = Math.max(1, Math.round(max / 100));
+      if (isLo) lo = Math.max(0, Math.min(hi, lo + d * step));
+      else hi = Math.min(max, Math.max(lo, hi + d * step));
+      draw();
+      onInput(lo, hi);
+      onDone(lo, hi);
+    });
+  };
+  drag(tLo, true);
+  drag(tHi, false);
+  draw();
+  return {
+    el: box,
+    reset: () => { lo = 0; hi = max; draw(); },
+  };
+}
+
 function openFilters() {
   const sheet = openSheet({ title: 'Фильтры', pad: true, onClose: () => { filterUi = false; filterInfo = null; } });
+  sheet.root.classList.add('flt-ov');
   filterUi = true;
   const body = sheet.body;
   body.classList.add('filters');
+  const key0 = layoutKey(reader.s || {});
+  const cpp0 = charsPerPage(libRecs, key0);
+  let maxP = 50;
+  for (const r of libRecs) maxP = Math.max(maxP, pagesOf(r, key0, cpp0)?.n || 0);
+  const store = (lo, hi) => {
+    libView.range = lo <= 0 && hi >= maxP ? null : [lo, hi >= maxP ? null : hi];
+    prefs.set('libFRange', libView.range);
+  };
+  let rt = 0;
+  const live = (lo, hi) => { store(lo, hi); clearTimeout(rt); rt = setTimeout(() => { renderLibrary(); paint(); }, 90); };
+  const slider = rangeSlider(maxP, libView.range, live, (lo, hi) => { store(lo, hi); renderLibrary(); paint(); });
   const save = () => {
-    prefs.set('libFPages', libView.pages);
     prefs.set('libFFandoms', libView.fandoms);
     renderLibrary();
     paint();
   };
   const note = el('p', { class: 'flt-note' });
-  const pagesBox = el('div', { class: 'bc-chips flt-chips' });
   const fandomBox = el('div', { class: 'bc-chips flt-chips fandom flt-scroll' });
   const search = el('input', { type: 'search', class: 'flt-search', placeholder: 'Найти фандом', autocomplete: 'off', 'aria-label': 'Найти фандом' });
-  const clear = el('button', { class: 'btn', onclick: () => { libView.pages = []; libView.fandoms = []; save(); } }, 'Сбросить');
+  const clear = el('button', { class: 'btn', onclick: () => { libView.range = null; libView.fandoms = []; prefs.set('libFRange', null); slider.reset(); save(); } }, 'Сбросить');
   const done = el('button', { class: 'btn primary', onclick: () => sheet.close() }, 'Готово');
   body.append(
-    note,
-    el('div', { class: 'bc-label', text: 'Страницы' }), pagesBox,
+    el('div', { class: 'bc-label', text: 'Страницы' }), slider.el,
     el('div', { class: 'bc-label', text: 'Фандомы' }), search, fandomBox,
+    note,
     el('div', { class: 'set-actions tight' }, clear, done),
   );
   const toggle = (arr, id) => { const i = arr.indexOf(id); if (i < 0) arr.push(id); else arr.splice(i, 1); };
   function paint() {
     const key = layoutKey(reader.s || {});
     const cpp = charsPerPage(libRecs, key);
-    // сколько книг в каждом диапазоне (с учётом выбранных фандомов — фильтры работают вместе)
-    const fset = new Set(libView.fandoms);
-    const byFandom = (r) => !fset.size || (r.info?.fandom || []).some((f) => fset.has(fkey(f)));
-    const cnt = Object.fromEntries(P_RANGES.map((x) => [x[0], 0]));
     let unknown = 0, approx = 0;
     for (const r of libRecs) {
       const pg = pagesOf(r, key, cpp);
-      if (!pg) { unknown++; continue; }
-      if (pg.approx) approx++;
-      if (!byFandom(r)) continue;
-      const x = P_RANGES.find((q) => pg.n >= q[2] && pg.n < q[3]);
-      if (x) cnt[x[0]]++;
+      if (!pg) unknown++;
+      else if (pg.approx) approx++;
     }
-    pagesBox.replaceChildren(...P_RANGES.map((x) => el('button', {
-      class: 'bc-chip flt-chip' + (libView.pages.includes(x[0]) ? ' on' : ''),
-      onclick: () => { toggle(libView.pages, x[0]); save(); },
-    }, `${x[1]} стр.`, el('small', { text: String(cnt[x[0]]) }))));
-    // фандомы, которые знает читалка: из описаний книг; с учётом выбранных страниц
-    const prs = P_RANGES.filter((x) => libView.pages.includes(x[0]));
-    const byPages = (r) => { if (!prs.length) return true; const pg = pagesOf(r, key, cpp); return !!pg && prs.some((x) => pg.n >= x[2] && pg.n < x[3]); };
+    // фандомы, которые знает читалка; с учётом выбранного диапазона страниц
+    const byPages = (r) => { if (!libView.range) return true; const pg = pagesOf(r, key, cpp); return !!pg && inRange(pg.n); };
     const map = new Map();
     for (const r of libRecs) {
       if (!byPages(r)) continue;
@@ -819,12 +885,11 @@ function openFilters() {
       class: 'bc-chip flt-chip' + (libView.fandoms.includes(k) ? ' on' : ''),
       onclick: () => { toggle(libView.fandoms, k); save(); },
     }, e.name, el('small', { text: String(e.n) }))) : [el('span', { class: 'flt-empty', text: 'Фандомов пока нет' })]));
-    const bits = [];
-    if (idxProgress) bits.push(`Считаю страницы: ${idxProgress[0]} из ${idxProgress[1]}`);
-    else if (unknown) bits.push(`Не разобрано книг: ${unknown}`);
-    if (approx && !idxProgress) bits.push(`у ${approx} число страниц примерное — станет точным после открытия`);
+    const bits = [`Найдено книг: ${document.querySelectorAll('#book-list .card').length}`];
+    if (idxProgress) bits.push(`считаю страницы: ${idxProgress[0]} из ${idxProgress[1]}`);
+    else if (unknown) bits.push(`не разобрано книг: ${unknown}`);
+    if (approx && !idxProgress) bits.push(`у ${approx} число страниц примерное`);
     note.textContent = bits.join(' · ');
-    note.hidden = !bits.length;
   }
   filterInfo = paint;
   search.addEventListener('input', paint);
