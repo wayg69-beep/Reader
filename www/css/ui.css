@@ -413,8 +413,8 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 .look-sw[aria-pressed="true"] small { opacity: 1; }
 
 /* ---------- настройки на главной: отдельное окно по центру, ниже шапки ---------- */
-.panel.modal { left: 50%; right: auto; top: calc(var(--lib-top, 104px) + (100% - var(--lib-top, 104px)) / 2 - 14px); bottom: auto; height: auto;
-  width: min(580px, 92vw); max-height: calc(100% - var(--lib-top, 104px) - 64px);
+.panel.modal { left: 50%; right: auto; top: 50%; bottom: auto; height: auto;
+  width: min(580px, 92vw); max-height: calc(100% - 2 * var(--lib-top, 104px));
   transform: translate(-50%, -46%) scale(.94); opacity: 0; transition: transform .26s cubic-bezier(.2,.8,.2,1), opacity .2s; }
 .panel.modal.in { transform: translate(-50%, -50%); opacity: 1; }
 .panel.modal.right, .panel.modal.left { left: 50%; right: auto; border-radius: 28px; }
