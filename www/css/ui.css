@@ -101,7 +101,7 @@ input[type="range"] { height: 34px; }
 .seg { gap: 4px; padding: 4px; background: var(--field); border-radius: 18px; flex-wrap: nowrap; box-shadow: inset 0 1px 3px rgba(0, 0, 0, .12); }
 .seg button { border: 0; background: transparent; border-radius: 14px; color: var(--ui-fg); min-width: 0; padding: 9px 6px; transition: background .2s, box-shadow .2s; }
 .seg button[aria-pressed="true"] { background: var(--grad); color: var(--accent-fg); font-weight: 700; box-shadow: 0 6px 16px -6px var(--glow), inset 0 1px 0 rgba(255, 255, 255, .4); }
-.set-row select, .text-input, textarea.text-input, .search-box input, .cf-hex, #lib-search, #lib-sort {
+.set-row select, .text-input, textarea.text-input, .search-box input, .cf-hex, #lib-search, #lib-sort, .flt-search {
   background-color: var(--field); border: 1px solid var(--ui-line); border-radius: 14px; color: var(--ui-fg);
 }
 
@@ -542,3 +542,19 @@ html:has(#reader[hidden]) .bc-blur, html:has(#reader[hidden]) .panel-scrim.blur 
   box-shadow: var(--shadow), inset 0 0 0 1px rgba(255, 255, 255, .25),
     inset 2px 2px 3px -1px rgba(255, 255, 255, .95), inset -2px -2px 3px -1px rgba(255, 255, 255, .5);
 }
+
+/* ---------- фильтры библиотеки ---------- */
+#btn-filter { position: relative; }
+#btn-filter.active::after { content: attr(data-n); position: absolute; top: 3px; right: 3px; min-width: 15px; height: 15px; padding: 0 4px; box-sizing: border-box; border-radius: 8px; font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; color: #fff; background: var(--grad); box-shadow: 0 0 8px hsl(var(--h2) 90% 60% / .6); }
+.sheet-body.filters { display: flex; flex-direction: column; gap: 10px; }
+.flt-note { margin: 0; font-size: 12.5px; color: var(--ui-muted); }
+.flt-chips { padding-bottom: 4px; }
+.flt-chip { cursor: pointer; display: inline-flex; align-items: center; gap: 7px; }
+.flt-chip small { font-size: 11px; opacity: .65; }
+.bc-chips .flt-chip.on, .flt-chip.on { background: var(--grad); color: #fff; border-color: transparent; font-weight: 600; box-shadow: 0 2px 12px -3px hsl(var(--h2) 90% 55% / .6); }
+.bc-chips .flt-chip.on small, .flt-chip.on small { opacity: .9; }
+.flt-scroll { max-height: min(34vh, 280px); overflow-y: auto; align-content: flex-start; }
+.flt-search { width: 100%; box-sizing: border-box; }
+.flt-empty { color: var(--ui-muted); font-size: 13px; }
+
+.bc-chips.fandom .flt-chip:not(.on) { background: var(--field); border-color: var(--glass-line); font-weight: 500; }
