@@ -517,3 +517,22 @@ html.modal-open #library { pointer-events: none; }
 .panel-scrim.blur { -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); background: rgba(8, 10, 26, .08); touch-action: none; }
 /* длинные списки в «Папке» — браузер не рисует то, что за краем экрана */
 .folder-list .chk { content-visibility: auto; contain-intrinsic-size: auto 54px; }
+
+/* ---------- модалки главной: стекло темнее, фон за ними темнее и привязан к тинту ---------- */
+html:has(#reader[hidden]) .bc-blur, html:has(#reader[hidden]) .panel-scrim.blur { background: var(--modal-dim, rgba(8, 10, 26, .3)); }
+:root[data-theme="dark"]:has(#reader[hidden]) .overlay .sheet,
+:root[data-theme="dark"]:has(#reader[hidden]) .panel.modal {
+  background:
+    radial-gradient(80% 45% at 0% 0%, hsl(var(--h1) 95% 60% / .20), transparent 74%),
+    radial-gradient(80% 50% at 100% 100%, hsl(var(--h2) 95% 60% / .22), transparent 74%),
+    linear-gradient(150deg, hsl(var(--h2) 100% 92% / .14), transparent 55%),
+    var(--modal-glass);
+  -webkit-backdrop-filter: blur(16px) saturate(1.7) brightness(.9); backdrop-filter: blur(16px) saturate(1.7) brightness(.9);
+}
+:root[data-theme="light"]:has(#reader[hidden]) .overlay .sheet, :root[data-theme="light"]:has(#reader[hidden]) .panel.modal {
+  background:
+    radial-gradient(80% 45% at 0% 0%, hsl(var(--h1) 95% 70% / .18), transparent 74%),
+    radial-gradient(80% 50% at 100% 100%, hsl(var(--h2) 95% 72% / .2), transparent 74%),
+    var(--modal-glass);
+  -webkit-backdrop-filter: blur(16px) saturate(1.5) brightness(.95); backdrop-filter: blur(16px) saturate(1.5) brightness(.95);
+}
