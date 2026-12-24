@@ -109,11 +109,14 @@ function openSheet({ title, pad = false, onClose }) {
   };
   overlay.addEventListener('mousedown', outside);
   $('#dialog-root').append(overlay);
+  const lock = readerEl.hidden; // на главной страница за окном не должна скроллиться и нажиматься
+  if (lock) document.documentElement.classList.add('modal-open');
   let closed = false;
   const remove = () => {
     if (closed) return;
     closed = true;
     overlay.remove();
+    if (lock && !document.querySelector('#dialog-root .overlay, .panel.modal')) document.documentElement.classList.remove('modal-open');
     onClose?.();
   };
   pushLayer(remove, 'modal');
