@@ -42,11 +42,15 @@ export function applyLook(S) {
     st.setProperty('--ui-card', `hsl(${h2} ${lp(30, 55)}% ${lp(14, 20)}%)`);
     st.setProperty('--glass-strong', `hsl(${h2} ${lp(40, 70)}% ${lp(14, 22)}% / .20)`);
     st.setProperty('--glass', `hsl(${h2} ${lp(40, 70)}% ${lp(24, 34)}% / .24)`);
+    st.setProperty('--modal-dim', `hsl(${h2} ${lp(30, 70)}% ${lp(3, 5)}% / ${(0.34 + 0.2 * k).toFixed(2)})`);
+    st.setProperty('--modal-glass', `hsl(${h2} ${lp(45, 70)}% ${lp(8, 13)}% / ${(0.52 + 0.1 * k).toFixed(2)})`);
   } else {
     st.setProperty('--ui-bg', `hsl(${h2} ${Math.round(25 + bs * 0.6)}% ${Math.round(78 + bl * 20)}%)`);
     st.setProperty('--ui-card', `hsl(${h2} ${lp(30, 90)}% ${lp(99, 96)}%)`);
     st.setProperty('--glass-strong', `hsl(${h2} ${lp(40, 90)}% ${lp(98, 94)}% / .30)`);
     st.setProperty('--glass', `hsl(${h2} ${lp(40, 90)}% ${lp(98, 96)}% / .34)`);
+    st.setProperty('--modal-dim', `hsl(${h2} ${lp(20, 60)}% ${lp(30, 22)}% / ${(0.2 + 0.14 * k).toFixed(2)})`);
+    st.setProperty('--modal-glass', `hsl(${h2} ${lp(40, 80)}% ${lp(88, 80)}% / .5)`);
   }
   const cs = +S.uiCovSat, cl = +S.uiCovLit;
   st.setProperty('--cov-s', cs);
