@@ -413,8 +413,8 @@ input::placeholder { color: color-mix(in srgb, var(--accent2) 55%, var(--ui-fg))
 .look-sw[aria-pressed="true"] small { opacity: 1; }
 
 /* ---------- настройки на главной: отдельное окно по центру, ниже шапки ---------- */
-.panel.modal { left: 50%; right: auto; top: calc(var(--lib-top, 104px) + (100% - var(--lib-top, 104px) - 20px) / 2); bottom: auto; height: auto;
-  width: min(580px, 92vw); max-height: calc(100% - var(--lib-top, 104px) - 28px);
+.panel.modal { left: 50%; right: auto; top: calc(var(--lib-top, 104px) + (100% - var(--lib-top, 104px)) / 2 - 14px); bottom: auto; height: auto;
+  width: min(580px, 92vw); max-height: calc(100% - var(--lib-top, 104px) - 64px);
   transform: translate(-50%, -46%) scale(.94); opacity: 0; transition: transform .26s cubic-bezier(.2,.8,.2,1), opacity .2s; }
 .panel.modal.in { transform: translate(-50%, -50%); opacity: 1; }
 .panel.modal.right, .panel.modal.left { left: 50%; right: auto; border-radius: 28px; }
@@ -561,3 +561,19 @@ html:has(#reader[hidden]) .bc-blur, html:has(#reader[hidden]) .panel-scrim.blur 
 .flt-search { padding: 11px 14px; font: inherit; min-height: 44px; }
 .sheet-body.filters .set-actions { justify-content: flex-end; align-items: center; gap: 8px; padding: 2px 0 0; margin: 0; }
 .sheet-body.filters .set-actions .btn { padding: 8px 18px; min-height: 0; font-size: 14px; }
+
+/* окно фильтров выше; список фандомов занимает остаток */
+.overlay.flt-ov .sheet { height: min(720px, 88vh); display: flex; flex-direction: column; }
+.overlay.flt-ov .sheet-body.filters { flex: 1 1 auto; min-height: 0; }
+.sheet-body.filters .flt-scroll { flex: 1 1 auto; min-height: 110px; max-height: none; }
+.flt-note { order: 0; }
+/* ползунок страниц */
+.rs { padding: 2px 8px 0; }
+.rs-label { text-align: center; font-weight: 600; font-size: 14px; margin-bottom: 14px; }
+.rs-track { position: relative; height: 6px; border-radius: 3px; background: var(--field); border: 1px solid var(--glass-line); margin: 0 12px; touch-action: none; }
+.rs-fill { position: absolute; top: -1px; bottom: -1px; border-radius: 3px; background: var(--grad); }
+.rs-dot { position: absolute; top: 50%; width: 4px; height: 4px; margin: -2px 0 0 -2px; border-radius: 50%; background: var(--ui-muted); opacity: .6; pointer-events: none; }
+.rs-thumb { position: absolute; top: 50%; width: 28px; height: 28px; margin: -14px 0 0 -14px; padding: 0; border-radius: 50%; border: 2px solid #fff; background: var(--grad); box-shadow: 0 2px 10px rgba(0,0,0,.4), 0 0 12px hsl(var(--h2) 90% 60% / .5); touch-action: none; cursor: grab; z-index: 2; }
+.rs-thumb:active { cursor: grabbing; transform: scale(1.08); }
+.rs-ticks { position: relative; height: 20px; margin: 12px 12px 0; }
+.rs-tick { position: absolute; transform: translateX(-50%); font-size: 11.5px; color: var(--ui-muted); white-space: nowrap; }
