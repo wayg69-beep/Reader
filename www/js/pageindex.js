@@ -109,6 +109,7 @@ async function measureBook(reader, book, abort) {
       m.style.cssText = `position:absolute;left:0;top:0;transition:none;transform:none;--w:${pw}px;--cw:${colW}px;--h:${H}px`;
       if (scroll) m.style.width = W + 'px';
       m.innerHTML = html;
+      reader._hy(m);
       g.viewport.append(m);
       try {
         const imgs = [...m.querySelectorAll('img')];

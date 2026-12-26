@@ -1,5 +1,6 @@
 // Движок чтения: постраничный вывод через CSS-колонки или обычная прокрутка.
-import { caretRangeAt, clamp, collectBlocks, debounce, rangeAtOffset, textOffsetIn } from './util.js';
+import { caretRangeAt, clamp, collectBlocks, debounce, plainLen, rangeAtOffset, rawIndex, textOffsetIn } from './util.js';
+import { hyphenateTree, nativeHyphens } from './hyphen.js';
 import { buildStyleCss } from './styles.js';
 import { PageCurl } from './curl.js';
 import { diag } from './diag.js';
@@ -170,7 +171,7 @@ export class Reader {
     r.setProperty('--ls', s.letterSpacing + 'em');
     r.setProperty('--ws', s.wordSpacing + 'em');
     r.setProperty('--align', s.align);
-    r.setProperty('--hyph', s.hyphens ? 'auto' : 'manual');
+    r.setProperty('--hyph', s.hyphens && nativeHyphens() ? 'auto' : 'manual');
     r.setProperty('--indent', s.indent + 'em');
     r.setProperty('--para', s.para + 'em');
     r.setProperty('--empty', s.emptyLine);
@@ -263,8 +264,10 @@ export class Reader {
     this.lead = opts.lead ?? opts.pos?.ld ?? (await this._leadFor(ch));
     if (token !== this._token) return this._dropCover();
     this.tailEl = null;
+    this._curHtml = html;
     this.flow.innerHTML = (this.lead ? '<div class="lead" aria-hidden="true"></div>' : '') + html;
     linkify(this.flow);
+    this._hy(this.flow);
     this.blocks = collectBlocks(this.flow);
     this.blocks.forEach((b, i) => (b.dataset.b = i));
     this.sblocks = this.blocks;
@@ -397,6 +400,7 @@ export class Reader {
     box.className = 'book';
     box.style.cssText = `position:absolute;left:0;top:0;visibility:hidden;pointer-events:none;transform:none;--w:${this.pw}px;--cw:${colW}px;--h:${this.H}px`;
     box.innerHTML = html;
+    this._hy(box);
     this.viewport.append(box);
     try {
       const imgs = [...box.querySelectorAll('img')];
@@ -416,7 +420,30 @@ export class Reader {
     return this.lead && this.pages > 1 ? 1 : 0;
   }
 
+  /** Мягкие переносы, если системные не работают (см. hyphen.js). */
+  _hy(root) {
+    if (this.s?.hyphens && !nativeHyphens()) hyphenateTree(root);
+  }
+
+  _watchPrev(p) {
+    this._prevRO?.disconnect();
+    this._prevRO = null;
+    if (!p || typeof ResizeObserver === 'undefined') return;
+    // картинка в предыдущей главе догрузилась и сдвинула текст — возвращаем текст на место
+    let h = p.offsetHeight;
+    this._prevRO = new ResizeObserver(() => {
+      const nh = p.offsetHeight;
+      const d = nh - h;
+      h = nh;
+      if (d && !this._rb && this.prevEl === p) this.viewport.scrollTop += d;
+    });
+    this._prevRO.observe(p);
+  }
+
   _detachTail() {
+    this._watchPrev(null);
+    this.prevEl?.remove();
+    this.prevEl = null;
     this.tailEl?.remove();
     this.tailEl = null;
     this.sblocks = this.blocks;
@@ -438,6 +465,7 @@ export class Reader {
     t.className = 'tail';
     t.setAttribute('aria-hidden', 'true');
     t.innerHTML = this._tailHtml;
+    this._hy(t);
     t.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
     t.querySelectorAll('a').forEach((a) => {
       a.removeAttribute('href');
@@ -452,6 +480,152 @@ export class Reader {
     this.sblocks = [...this.blocks, ...this.tailBlocks];
   }
 
+  // ------------------------------------------------ сплошная прокрутка между главами --
+  /** Где в координатах прокрутки лежит текущая глава (соседние главы подклеены сверху и снизу). */
+  _span(noPad = false) {
+    const vp = this.viewport;
+    const vr = vp.getBoundingClientRect();
+    const base = vp.scrollTop - vr.top;
+    const fr = this.flow.getBoundingClientRect();
+    const top = this.prevEl ? this.prevEl.getBoundingClientRect().bottom + base : fr.top + base;
+    let bottom = this.tailEl ? this.tailEl.getBoundingClientRect().top + base : fr.bottom + base;
+    if (!this.tailEl && noPad) bottom -= parseFloat(getComputedStyle(this.flow).paddingBottom) || 0;
+    return { top, height: Math.max(1, bottom - top) };
+  }
+
+  async _chapterHtml(i) {
+    this._hc ||= new Map();
+    if (this._hc.has(i)) return this._hc.get(i);
+    const html = await this.book.getChapter(i);
+    this._hc.set(i, html);
+    if (this._hc.size > 6) this._hc.delete(this._hc.keys().next().value);
+    return html;
+  }
+
+  _inertBox(html, cls) {
+    const t = document.createElement('div');
+    t.className = cls;
+    t.setAttribute('aria-hidden', 'true');
+    t.innerHTML = html;
+    t.querySelectorAll('[id]').forEach((e) => e.removeAttribute('id'));
+    t.querySelectorAll('a').forEach((a) => {
+      a.removeAttribute('href');
+      a.removeAttribute('data-href');
+      a.removeAttribute('data-ch');
+    });
+    this._hy(t);
+    return t;
+  }
+
+  /** Подклеивает следующую главу снизу и предыдущую сверху, чтобы читать без остановок на границах глав. */
+  async _attachNeighbors() {
+    const seq = (this._nbSeq = (this._nbSeq || 0) + 1);
+    const ch = this.ch;
+    const book = this.book;
+    const [nh, ph] = await Promise.all([
+      ch < book.chapters.length - 1 ? this._chapterHtml(ch + 1).catch(() => null) : null,
+      ch > 0 ? this._chapterHtml(ch - 1).catch(() => null) : null,
+    ]);
+    if (seq !== this._nbSeq || this.book !== book || this.ch !== ch || this.s.mode !== 'scroll') return;
+    this._putNext(nh);
+    this._putPrev(ph);
+  }
+
+  _putNext(html) {
+    this.tailEl?.remove();
+    this.tailEl = null;
+    this.tailBlocks = [];
+    this.sblocks = this.blocks;
+    if (!html) return;
+    const t = this._inertBox(html, 'tail');
+    this.flow.append(t);
+    this.tailEl = t;
+    this.tailBlocks = collectBlocks(t);
+    this.tailBlocks.forEach((b, i) => (b.dataset.b = i));
+    this.sblocks = [...this.blocks, ...this.tailBlocks];
+  }
+
+  _putPrev(html) {
+    this.prevEl?.remove();
+    this.prevEl = null;
+    if (!html) return;
+    const p = this._inertBox(html, 'prevch');
+    this.flow.insertBefore(p, this.flow.firstChild);
+    this.prevEl = p;
+    this._watchPrev(p);
+    // содержимое сместилось вниз — компенсируем, чтобы текст на экране остался на месте
+    this.viewport.scrollTop += p.getBoundingClientRect().height;
+  }
+
+  _scrollCheck() {
+    if (this._rb || !this.book || (!this.tailEl && !this.prevEl)) return;
+    const vr = this.viewport.getBoundingClientRect();
+    const vh = vr.height;
+    if (this.tailEl && this.tailEl.getBoundingClientRect().top - vr.top <= vh * 0.3) return this._rebase(1);
+    if (this.prevEl && this.prevEl.getBoundingClientRect().bottom - vr.top >= vh * 0.7) return this._rebase(-1);
+  }
+
+  /** Читаемая глава сменилась (дошли до следующей или вернулись в предыдущую): перестраиваем без скачка. */
+  _rebase(dir) {
+    const newCh = this.ch + dir;
+    if (newCh < 0 || newCh >= this.book.chapters.length) return;
+    const cache = this._hc;
+    const newHtml = cache?.get(newCh);
+    const oldHtml = this._curHtml;
+    if (!newHtml || !oldHtml) return;
+    this._rb = true;
+    this._hc.set(this.ch, oldHtml);
+    const vp = this.viewport;
+    const vr = vp.getBoundingClientRect();
+    // граница между главами на экране до перестройки
+    const before = dir > 0 ? this.tailEl.getBoundingClientRect().top : this.prevEl.getBoundingClientRect().bottom;
+    this._nbSeq = (this._nbSeq || 0) + 1;
+    this._watchPrev(null);
+    this.prevEl = null;
+    this.tailEl = null;
+    this.ch = newCh;
+    this._lastPos = null;
+    this._curHtml = newHtml;
+    this.flow.innerHTML = newHtml;
+    linkify(this.flow);
+    this._hy(this.flow);
+    this.blocks = collectBlocks(this.flow);
+    this.blocks.forEach((b, i) => (b.dataset.b = i));
+    this.sblocks = this.blocks;
+    this.tailBlocks = [];
+    if (dir > 0) {
+      const p = this._inertBox(oldHtml, 'prevch');
+      this.flow.insertBefore(p, this.flow.firstChild);
+      this.prevEl = p;
+      this._watchPrev(p);
+    } else {
+      this._putNext(oldHtml);
+    }
+    const after = dir > 0 ? this.prevEl.getBoundingClientRect().bottom : this.tailEl.getBoundingClientRect().top;
+    vp.scrollTop += after - before;
+    this.dd?.invalidate();
+    this.hl?.invalidate();
+    this.pc.live();
+    this._paintHits();
+    this.cb.chapter(newCh);
+    this._rb = false;
+    // дальнюю соседнюю главу подгружаем позже
+    const seq = this._nbSeq;
+    (async () => {
+      try {
+        const far = newCh + dir;
+        if (far < 0 || far >= this.book.chapters.length) return;
+        const html = await this._chapterHtml(far);
+        if (seq !== this._nbSeq || this.ch !== newCh) return;
+        if (dir > 0) this._putNext(html);
+        else this._putPrev(html);
+      } catch {
+        /* соседней главы не будет */
+      }
+    })();
+    this._changed(true);
+  }
+
   _paginate() {
     this.dd?.invalidate();
     this.hl?.invalidate(); // вёрстка изменилась — строки выделений считаем заново
@@ -464,6 +638,7 @@ export class Reader {
       this.pages = 1;
       this.page = 0;
       this.flow.style.transform = '';
+      this._attachNeighbors();
       return;
     }
     this.viewport.scrollTop = 0;
@@ -537,8 +712,9 @@ export class Reader {
 
   _fraction() {
     if (this.s.mode === 'scroll') {
-      const max = this.viewport.scrollHeight - this.viewport.clientHeight;
-      return max > 0 ? this.viewport.scrollTop / max : 0;
+      const sp = this._span(true);
+      const max = sp.height - this.viewport.clientHeight;
+      return max > 0 ? clamp((this.viewport.scrollTop - sp.top) / max, 0, 1) : 0;
     }
     return this.pages > 1 ? this.page / (this.pages - 1) : 0;
   }
@@ -547,8 +723,8 @@ export class Reader {
     if (!this.book) return 0;
     let frac;
     if (this.s.mode === 'scroll') {
-      const sh = this.viewport.scrollHeight;
-      frac = sh > 0 ? (this.viewport.scrollTop + this.viewport.clientHeight) / sh : 1;
+      const sp = this._span(true);
+      frac = sp.height > 0 ? (this.viewport.scrollTop - sp.top + this.viewport.clientHeight) / sp.height : 1;
     } else frac = (page + 1) / this.pages;
     const len = this.book.chapters[this.ch].len;
     return clamp((this.cum[this.ch] + len * clamp(frac, 0, 1)) / this.total, 0, 1);
@@ -570,8 +746,8 @@ export class Reader {
     if (block) return this._goBlockOffset(block, pos.o || 0);
     if (pos.f != null) {
       if (this.s.mode === 'scroll') {
-        const max = this.viewport.scrollHeight - this.viewport.clientHeight;
-        this.viewport.scrollTop = max * pos.f;
+        const sp = this._span(true);
+        this.viewport.scrollTop = sp.top + Math.max(0, sp.height - this.viewport.clientHeight) * pos.f;
         return;
       }
       return this.goPage(Math.round(pos.f * (this.pages - 1)), false);
@@ -603,8 +779,8 @@ export class Reader {
 
   goPage(p, animate = true) {
     if (this.s.mode === 'scroll') {
-      const max = this.viewport.scrollHeight - this.viewport.clientHeight;
-      this.viewport.scrollTop = p === Infinity ? max : 0;
+      const sp = this._span(true);
+      this.viewport.scrollTop = sp.top + (p === Infinity ? Math.max(0, sp.height - this.viewport.clientHeight) : 0);
       return this._changed();
     }
     p = clamp(p, this.minPage, this.pages - 1);
@@ -1213,7 +1389,7 @@ export class Reader {
 
   async skipChapter(dir) {
     if (dir > 0) return this.nextChapter();
-    const atStart = this.s.mode === 'scroll' ? this.viewport.scrollTop < 4 : this.page <= this.minPage;
+    const atStart = this.s.mode === 'scroll' ? this.viewport.scrollTop < this._span().top + 4 : this.page <= this.minPage;
     if (!atStart) return this.goPage(0);
     if (this.ch > 0) return this.showChapter(this.ch - 1, { flip: 'prev' });
   }
@@ -1278,9 +1454,9 @@ export class Reader {
     let sum = 0;
     const end = offset + length;
     while ((n = w.nextNode())) {
-      const len = n.nodeValue.length;
+      const len = plainLen(n.nodeValue);
       if (sum + len >= end) {
-        rg.setEnd(n, end - sum);
+        rg.setEnd(n, rawIndex(n.nodeValue, end - sum));
         break;
       }
       sum += len;
@@ -1407,6 +1583,7 @@ export class Reader {
 
     // Перерисовка после загрузки картинок и при изменении размера
     this.flow.addEventListener('load', (e) => {
+      if (e.target?.closest?.('.tail, .prevch')) return; // картинки в подклеенных главах вёрстку текущей не меняют
       this._dbg('load ' + (e.target?.tagName || ''));
       this._relayoutLater();
     }, true);
@@ -1416,7 +1593,9 @@ export class Reader {
     }).observe(this.stage);
 
     vp.addEventListener('scroll', () => {
-      if (this.s?.mode === 'scroll') this._changed();
+      if (this.s?.mode !== 'scroll') return;
+      this._scrollCheck();
+      this._changed();
     });
 
     // Тап: ссылки обрабатываем здесь, остальное — в приложение (зоны 3×3)

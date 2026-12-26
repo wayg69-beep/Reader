@@ -76,7 +76,7 @@ export class PageCounter {
     const r = this.r;
     if (!r.book) return;
     const scroll = r.s.mode === 'scroll';
-    this.pages[r.ch] = scroll ? this._rows(r.flow) : r.pages * r.cols;
+    this.pages[r.ch] = scroll ? Math.max(1, Math.ceil(r._span(true).height / Math.max(1, r.H))) : r.pages * r.cols;
     this.meas[r.ch] = true;
     this._anchors(r.ch, r.flow);
     this.rebuild();
@@ -145,6 +145,7 @@ export class PageCounter {
     Object.assign(m.style, { position: 'absolute', left: '0px', top: '0px', visibility: 'hidden', pointerEvents: 'none', transition: 'none', transform: 'none' });
     if (scroll) m.style.width = r.flow.clientWidth + 'px';
     m.innerHTML = html;
+    r._hy(m);
     r.viewport.append(m);
     try {
       const imgs = [...m.querySelectorAll('img')];
@@ -164,7 +165,7 @@ export class PageCounter {
     const r = this.r;
     if (!r.book || !this.total) return 0;
     const cp = this.pages[r.ch] || 1;
-    const idx = r.s.mode === 'scroll' ? Math.floor(r.viewport.scrollTop / Math.max(1, r.H)) : r.page * r.cols;
+    const idx = r.s.mode === 'scroll' ? Math.floor((r.viewport.scrollTop - r._span().top) / Math.max(1, r.H)) : r.page * r.cols;
     return (this.start[r.ch] || 0) + clamp(idx, 0, cp - 1) + 1;
   }
 

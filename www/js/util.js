@@ -180,12 +180,30 @@ export function collectBlocks(root) {
   return out;
 }
 
+/** Длина строки без мягких переносов (U+00AD): смещения в тексте не зависят от того, расставлены ли переносы. */
+export function plainLen(s) {
+  let n = 0;
+  for (let i = 0; i < s.length; i++) if (s.charCodeAt(i) !== 173) n++;
+  return n;
+}
+/** Индекс в строке (с мягкими переносами), которому соответствует смещение plain «без переносов». */
+export function rawIndex(s, plain) {
+  let p = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) === 173) continue;
+    if (p === plain) return i;
+    p++;
+  }
+  return s.length;
+}
+export const noShy = (s) => s.replace(/\u00ad/g, '');
+
 export function textOffsetIn(block, node, offset) {
   try {
     const r = document.createRange();
     r.selectNodeContents(block);
     r.setEnd(node, offset);
-    return r.toString().length;
+    return plainLen(r.toString());
   } catch {
     return 0;
   }
@@ -198,12 +216,12 @@ export function rangeAtOffset(block, offset) {
   let sum = 0;
   let last = null;
   while ((n = w.nextNode())) {
-    const len = n.nodeValue.length;
+    const len = plainLen(n.nodeValue);
     if (len) last = n;
     if (sum + len > offset) {
       const r = document.createRange();
-      r.setStart(n, offset - sum);
-      r.setEnd(n, Math.min(len, offset - sum + 1));
+      r.setStart(n, rawIndex(n.nodeValue, offset - sum));
+      r.setEnd(n, rawIndex(n.nodeValue, offset - sum + 1));
       return r;
     }
     sum += len;

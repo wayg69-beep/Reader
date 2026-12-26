@@ -3,7 +3,7 @@
 // Выделение хранится как пара якорей (блок, смещение в тексте блока) — так же, как закладки и поиск,
 // поэтому оно переживает смену шрифта, полей и размера экрана. Рисуется на двух холстах поверх/под текстом
 // (см. .hl-layer), а для анимации листания — прямо в снимок страницы (snap.js).
-import { caretRangeAt, clamp, textOffsetIn } from './util.js';
+import { caretRangeAt, clamp, noShy, plainLen, rawIndex, textOffsetIn } from './util.js';
 
 /** Холст выделения шире области текста на столько px с каждой стороны: неровные концы мазка выходят в поля и не срезаются. */
 export const HL_PAD = 20;
@@ -293,11 +293,11 @@ export function pointAt(block, offset, isEnd) {
   let sum = 0;
   let last = null;
   while ((n = w.nextNode())) {
-    const len = n.nodeValue.length;
+    const len = plainLen(n.nodeValue);
     if (!len) continue;
     last = n;
     if (isEnd ? (offset > sum && offset <= sum + len) || (offset === 0 && sum === 0) : offset < sum + len) {
-      return { node: n, off: clamp(offset - sum, 0, len) };
+      return { node: n, off: rawIndex(n.nodeValue, clamp(offset - sum, 0, len)) };
     }
     sum += len;
   }
@@ -688,7 +688,7 @@ export class Highlighter {
       pool.sort((x, y) => cmp(x.it.s, y.it.s) || cmp(x.it.e, y.it.e));
       const blank = (a, b) => {
         if (cmp(b.s, a.e) <= 0) return true;
-        const tx = (n) => blocks[n]?.textContent || '';
+        const tx = (n) => noShy(blocks[n]?.textContent || '');
         if (a.e.b === b.s.b) return tx(a.e.b).slice(a.e.o, b.s.o).trim() === '';
         if (b.s.b === a.e.b + 1) return !tx(a.e.b).slice(a.e.o).trim() && !tx(b.s.b).slice(0, b.s.o).trim();
         return false;
@@ -761,7 +761,7 @@ export class Highlighter {
       const rg = document.createRange();
       rg.setStart(a.node, a.off);
       rg.setEnd(b.node, b.off);
-      text = rg.toString().replace(/\s+/g, ' ').trim();
+      text = noShy(rg.toString()).replace(/\s+/g, ' ').trim();
     }
     it.text = text.length > 240 ? text.slice(0, 240).trimEnd() + '…' : text;
     it.title = r.book.titleFor(it.ch);
@@ -913,7 +913,7 @@ export class Highlighter {
   /** Слово под точкой (границы — по пробелам); если «прилипание» выключено или это пустое место — сама точка. */
   _word(p) {
     if (!SNAP_WORDS) return { s: p, e: p };
-    const text = (this._blocksOf(this.reader.ch + (p.t ? 1 : 0)) || this.reader.blocks)[p.b]?.textContent || '';
+    const text = noShy((this._blocksOf(this.reader.ch + (p.t ? 1 : 0)) || this.reader.blocks)[p.b]?.textContent || '');
     const n = text.length;
     const sp = (i) => /\s/.test(text[i]);
     let i = p.o;
