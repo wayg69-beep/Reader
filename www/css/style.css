@@ -649,3 +649,7 @@ html[data-swap="1"] #topbar #b-toc { order: 5; }
   .ddbar.folded .hl-actions #dd-fold { display: inline-flex; pointer-events: auto; opacity: .4; background: rgba(24, 25, 30, .55); border-radius: 50%; margin-left: 0; }
 }
 .ddbar.folded #dd-fold .ic { transform: rotate(180deg); }
+
+/* сплошная прокрутка: соседние главы подклеены к текущей */
+#reader[data-mode="scroll"] #viewport { overflow-anchor: none; }
+#reader[data-mode="scroll"] .book > .prevch, #reader[data-mode="scroll"] .book > .tail { break-before: auto; margin: 0; padding: 0; }
