@@ -374,6 +374,9 @@ jobs:
           package com.alreader.webreader;
 
           import android.os.Bundle;
+          import android.os.Build;
+          import android.view.WindowManager;
+          import androidx.activity.EdgeToEdge;
           import androidx.activity.OnBackPressedCallback;
           import com.getcapacitor.BridgeActivity;
 
@@ -381,7 +384,11 @@ jobs:
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(ReaderNativePlugin.class);
+                  // Прозрачные строка состояния и навигация, страница рисуется под ними (на Android 15+ это и так включено).
+                  EdgeToEdge.enable(this);
                   super.onCreate(savedInstanceState);
+                  if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
+                  if (Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
                   // Жест «назад»: сначала спрашиваем страницу (закрыть панель / выйти из книги в список).
                   // Если страница ничего не закрыла (мы уже в списке книг) — обычное поведение, выход из приложения.
