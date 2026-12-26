@@ -78,6 +78,10 @@ export async function pickFolder() {
 export const listFolder = (uri) => call('listFolder', { uri });
 /** Настоящее имя папки (в проводнике). */
 export const folderName = (uri) => call('folderName', { uri }).then((r) => r?.name || null, () => null);
+/** { granted, path } — есть ли «доступ ко всем файлам» и путь к папке Загрузки; null — в этой сборке метода нет. */
+export const hasAllFiles = () => call('hasAllFiles');
+/** Открывает системный экран, где включается «доступ ко всех файлам» для приложения. */
+export const requestAllFiles = () => call('requestAllFiles');
 /** Содержимое файла по uri как ArrayBuffer. */
 export async function readFile(uri) {
   const r = await call('readFile', { uri });

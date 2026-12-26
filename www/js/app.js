@@ -896,6 +896,39 @@ function openFilters() {
   paint();
 }
 
+// Загрузки: системный выбор папки их не отдаёт, поэтому нужен «доступ ко всем файлам» — включается один раз
+let pendingAccess = false;
+async function addDownloads(redraw) {
+  const r = await native.hasAllFiles();
+  if (!r) return toast('Для этого нужна новая сборка приложения', 3500);
+  const add = () => {
+    const list = getFolders();
+    if (list.some((x) => x.uri === r.path)) toast('Загрузки уже отслеживаются', 2000);
+    else {
+      setFolders([...list, { uri: r.path, name: 'Загрузки' }]);
+      toast('Загрузки подключены', 2500);
+      checkFolder();
+    }
+    redraw?.();
+  };
+  if (r.granted) return add();
+  pendingAccess = true;
+  toast('Включите «Разрешить доступ ко всем файлам» и вернитесь в приложение', 5000);
+  native.requestAllFiles();
+}
+async function afterAccess() {
+  if (!pendingAccess) return;
+  const r = await native.hasAllFiles();
+  if (!r?.granted) return;
+  pendingAccess = false;
+  const list = getFolders();
+  if (!list.some((x) => x.uri === r.path)) {
+    setFolders([...list, { uri: r.path, name: 'Загрузки' }]);
+    toast('Загрузки подключены', 2500);
+  }
+  checkFolder();
+}
+
 async function openFolder() {
   const sheet = openSheet({ title: 'Папки с книгами', pad: true });
   const body = sheet.body;
@@ -931,6 +964,7 @@ async function openFolder() {
     }
     body.append(
       el('div', { class: 'set-actions tight' },
+        el('button', { class: 'btn', onclick: () => addDownloads(draw) }, iconEl('i-folder'), 'Загрузки (Downloads)'),
         el('button', { class: 'btn primary', onclick: async () => {
           const r = await native.pickFolder();
           if (!r?.uri) return;
@@ -983,7 +1017,12 @@ async function openFolder() {
     const r = await native.listFolder(cur.uri);
     if (!body.isConnected) return;
     if (!r || !r.files) {
-      if (!cached) body.replaceChildren(el('p', { text: 'Не удалось прочитать папку. Уберите её и добавьте заново.' }), el('div', { class: 'set-actions tight' }, el('button', { class: 'btn', onclick: draw }, 'Назад')));
+      const byPath = cur.uri.startsWith('/');
+      if (!cached) body.replaceChildren(
+        el('p', { text: byPath ? 'Нет доступа к папке. Включите «Доступ ко всем файлам» для приложения.' : 'Не удалось прочитать папку. Уберите её и добавьте заново.' }),
+        el('div', { class: 'set-actions tight' },
+          byPath ? el('button', { class: 'btn primary', onclick: () => { pendingAccess = true; native.requestAllFiles(); } }, 'Включить доступ') : null,
+          el('button', { class: 'btn', onclick: draw }, 'Назад')));
       return;
     }
     folderCache.set(cur.uri, r.files);
@@ -2022,7 +2061,7 @@ const flush = () => {
 };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flush();
-  else checkFolder();
+  else { afterAccess(); checkFolder(); }
   updateWakeLock();
 });
 window.addEventListener('pagehide', flush);
