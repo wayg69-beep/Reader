@@ -1314,13 +1314,15 @@ jobs:
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(ReaderNativePlugin.class);
                   // Прозрачные строка состояния и навигация, страница рисуется под ними (на Android 15+ это и так включено).
-                  EdgeToEdge.enable(this);
+                  // Только на телефонах: на планшете (ширина от 600dp) оставляем поведение как до мобильной правки.
+                  final boolean phone = getResources().getConfiguration().smallestScreenWidthDp < 600;
+                  if (phone) EdgeToEdge.enable(this);
                   super.onCreate(savedInstanceState);
                   // Фон окна и веб-вида — тёмный, а не заставка проекта: если где-то веб-страница не дотянет до края, будет видна не заставка.
                   getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#14102b")));
                   if (bridge != null && bridge.getWebView() != null) bridge.getWebView().setBackgroundColor(Color.parseColor("#14102b"));
-                  if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
-                  if (Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                  if (phone && Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
+                  if (phone && Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
                   // Жест «назад»: сначала спрашиваем страницу (закрыть панель / выйти из книги в список).
                   // Если страница ничего не закрыла (мы уже в списке книг) — обычное поведение, выход из приложения.
