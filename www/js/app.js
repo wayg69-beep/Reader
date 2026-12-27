@@ -1072,6 +1072,7 @@ async function openBook(id) {
         mr: Number(css('marginRight')) || 18,
         align: String(css('align') || 'justify'),
         keep: !!cfg.g.keepAwake,
+        font: String(css('fontFamily') || ''),
       });
       nativeOpened = rec;
       if (ok) return;
