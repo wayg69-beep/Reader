@@ -574,6 +574,11 @@ jobs:
                   }
                   Book book = new Book();
                   XmlPullParser xp = Xml.newPullParser();
+                  try {
+                      // терпимый режим: книги с неправильно закрытыми тегами (как у браузерного разбора)
+                      xp.setFeature("http://xmlpull.org/v1/doc/features.html#relaxed", true);
+                  } catch (Throwable ignore) {
+                  }
                   xp.setInput(new ByteArrayInputStream(data), null);
 
                   int depth = 0, skipUntil = -1, titleDepth = 0;
@@ -586,6 +591,7 @@ jobs:
                   List<int[]> styleStack = new ArrayList<>();
 
                   int ev = xp.getEventType();
+                  try {
                   while (ev != XmlPullParser.END_DOCUMENT) {
                       if (ev == XmlPullParser.START_TAG) {
                           depth++;
@@ -674,6 +680,10 @@ jobs:
                           depth--;
                       }
                       ev = xp.next();
+                  }
+                  } catch (Exception err) {
+                      // битый XML: оставляем то, что успели прочитать
+                      if (book.blocks.size() < 5) throw err;
                   }
                   if (book.blocks.isEmpty()) throw new Exception("В книге нет текста");
                   return book;
@@ -1284,6 +1294,20 @@ jobs:
           import com.getcapacitor.BridgeActivity;
 
           public class MainActivity extends BridgeActivity {
+              @Override
+              public void onResume() {
+                  super.onResume();
+                  // После возврата с нативного экрана чтения заставляем окно заново применить отступы и перерисоваться.
+                  try {
+                      getWindow().getDecorView().requestApplyInsets();
+                      if (bridge != null && bridge.getWebView() != null) {
+                          bridge.getWebView().requestLayout();
+                          bridge.getWebView().postInvalidateOnAnimation();
+                      }
+                  } catch (Throwable ignore) {
+                  }
+              }
+
               @Override
               public void onCreate(Bundle savedInstanceState) {
                   registerPlugin(ReaderNativePlugin.class);
