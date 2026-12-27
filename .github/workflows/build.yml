@@ -1286,6 +1286,8 @@ jobs:
           cat << 'EOF' > "$PKG_DIR/MainActivity.java"
           package com.alreader.webreader;
 
+          import android.graphics.Color;
+          import android.graphics.drawable.ColorDrawable;
           import android.os.Bundle;
           import android.os.Build;
           import android.view.WindowManager;
@@ -1314,6 +1316,9 @@ jobs:
                   // Прозрачные строка состояния и навигация, страница рисуется под ними (на Android 15+ это и так включено).
                   EdgeToEdge.enable(this);
                   super.onCreate(savedInstanceState);
+                  // Фон окна и веб-вида — тёмный, а не заставка проекта: если где-то веб-страница не дотянет до края, будет видна не заставка.
+                  getWindow().setBackgroundDrawable(new ColorDrawable(Color.parseColor("#14102b")));
+                  if (bridge != null && bridge.getWebView() != null) bridge.getWebView().setBackgroundColor(Color.parseColor("#14102b"));
                   if (Build.VERSION.SDK_INT >= 29) getWindow().setNavigationBarContrastEnforced(false);
                   if (Build.VERSION.SDK_INT >= 28) getWindow().getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
 
