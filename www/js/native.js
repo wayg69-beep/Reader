@@ -100,3 +100,9 @@ export async function openNative(buf, opts) {
   const r = await call('openNative', { ...opts, data: btoa(bin) });
   return r !== null;
 }
+
+/** Прогресс чтения (0..1) из нативного экрана или null, если его не было. */
+export async function getProgress(name) {
+  const r = await call('getProgress', { name });
+  return r && typeof r.percent === 'number' && r.percent >= 0 ? r.percent : null;
+}

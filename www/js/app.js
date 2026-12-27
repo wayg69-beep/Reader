@@ -1034,6 +1034,19 @@ async function openFolder() {
   else await draw();
 }
 
+let nativeOpened = null;
+// Вернулись с нативного экрана чтения: забираем прогресс в библиотеку
+async function syncNative() {
+  const rec = nativeOpened;
+  if (!rec) return;
+  nativeOpened = null;
+  const p = await native.getProgress(rec.name);
+  if (p == null || Math.abs(p - (rec.percent || 0)) < 0.0005) return;
+  rec.percent = p;
+  await library.save(rec).catch(() => {});
+  renderLibrary();
+}
+
 async function openBook(id) {
   showLoading('Открываю книгу…');
   try {
@@ -1058,7 +1071,9 @@ async function openBook(id) {
         ml: Number(css('marginLeft')) || 18,
         mr: Number(css('marginRight')) || 18,
         align: String(css('align') || 'justify'),
+        keep: !!cfg.g.keepAwake,
       });
+      nativeOpened = rec;
       if (ok) return;
       toast('Нативный экран недоступен в этой сборке — открываю обычным способом', 3500);
     }
@@ -2083,7 +2098,7 @@ const flush = () => {
 };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flush();
-  else { afterAccess(); checkFolder(); }
+  else { syncNative(); afterAccess(); checkFolder(); }
   updateWakeLock();
 });
 window.addEventListener('pagehide', flush);
