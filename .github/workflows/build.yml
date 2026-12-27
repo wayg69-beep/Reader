@@ -287,6 +287,7 @@ jobs:
                   i.putExtra("ml", call.getInt("ml", 18));
                   i.putExtra("mr", call.getInt("mr", 18));
                   i.putExtra("keep", call.getBoolean("keep", false));
+                  i.putExtra("font", call.getString("font", ""));
                   new Thread(() -> {
                       try {
                           byte[] bytes = Base64.decode(data, Base64.DEFAULT);
@@ -494,6 +495,7 @@ jobs:
           package com.alreader.webreader;
 
           import android.app.Activity;
+          import android.text.style.MetricAffectingSpan;
           import android.content.ClipData;
           import android.content.ClipboardManager;
           import android.graphics.BitmapFactory;
@@ -561,12 +563,13 @@ jobs:
           public class NativeReaderActivity extends Activity {
 
               // ------------------------------------------------------------------ модель книги
-              static final int T_PARA = 0, T_TITLE = 1, T_SUB = 2, T_EMPTY = 3, T_IMAGE = 4;
+              static final int T_PARA = 0, T_TITLE = 1, T_SUB = 2, T_EMPTY = 3, T_IMAGE = 4, T_ANN = 5, T_AUTH = 6, T_SER = 7;
 
               static final class Blk {
                   int type;
                   SpannableStringBuilder text;
                   String img;
+                  int level = 1;
               }
 
               /** Метка ссылки на сноску внутри текста. */
@@ -593,6 +596,13 @@ jobs:
                   int n;
                   while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                   return bos.toByteArray();
+              }
+
+              static Blk mk(int type, String text) {
+                  Blk b = new Blk();
+                  b.type = type;
+                  b.text = new SpannableStringBuilder(text);
+                  return b;
               }
 
               static Book parse(byte[] data) throws Exception {
@@ -631,6 +641,10 @@ jobs:
                   String noteId = null;
                   StringBuilder noteBuf = new StringBuilder();
                   long imgTotal = 0;
+                  boolean inAnn = false;
+                  int annStart = 0;
+                  String coverId = null, seqName = null, seqNum = null;
+                  List<Blk> annBlocks = new ArrayList<>();
                   String linkHref = null;
                   int linkStart = 0;
                   int secDepth = 0, tocFirst = 0;
@@ -676,8 +690,20 @@ jobs:
                               }
                           } else if (n.equals("description")) {
                               inDesc = true;
-                          } else if (inDesc) {
+                          } else if (inDesc && !inAnn) {
                               if (n.equals("title-info")) inTitleInfo = true;
+                              else if (n.equals("annotation") && inTitleInfo) {
+                                  inAnn = true;
+                                  annStart = book.blocks.size();
+                              } else if (n.equals("image") && inTitleInfo && coverId == null) {
+                                  for (int ai = 0; ai < xp.getAttributeCount(); ai++) {
+                                      if (xp.getAttributeName(ai).endsWith("href")) coverId = xp.getAttributeValue(ai);
+                                  }
+                                  if (coverId != null && coverId.startsWith("#")) coverId = coverId.substring(1);
+                              } else if (n.equals("sequence") && inTitleInfo && seqName == null) {
+                                  seqName = xp.getAttributeValue(null, "name");
+                                  seqNum = xp.getAttributeValue(null, "number");
+                              }
                               else if (n.equals("lang") && inTitleInfo) descTag = "lang";
                               else if (n.equals("book-title") && inTitleInfo) descTag = "title";
                               else if (n.equals("first-name") && inTitleInfo && !authorDone) descTag = "first";
@@ -696,7 +722,7 @@ jobs:
                               inBlock = true;
                               cur = new SpannableStringBuilder();
                               styleStack.clear();
-                              curType = n.equals("subtitle") ? T_SUB : (titleDepth > 0 ? T_TITLE : T_PARA);
+                              curType = n.equals("subtitle") ? T_SUB : (titleDepth > 0 ? T_TITLE : (inAnn ? T_ANN : T_PARA));
                           } else if (n.equals("empty-line")) {
                               Blk b = new Blk();
                               b.type = T_EMPTY;
@@ -730,7 +756,7 @@ jobs:
                               // пропуск
                           } else if (inNotes) {
                               if (noteId != null && noteTitle == 0) noteBuf.append(t.replaceAll("[\\s\\u00a0]+", " "));
-                          } else if (inDesc) {
+                          } else if (inDesc && !inBlock) {
                               String s = t.trim();
                               if (descTag.equals("title")) book.title += s;
                               else if (descTag.equals("first")) first += s;
@@ -756,7 +782,28 @@ jobs:
                               } else if (n.equals("body") && depth == notesDepth) inNotes = false;
                           } else if (n.equals("description")) {
                               inDesc = false;
-                          } else if (inDesc) {
+                              // вступительная страница, как в веб-читалке: обложка, название, автор, серия, аннотация
+                              List<Blk> intro = new ArrayList<>();
+                              if (coverId != null) {
+                                  Blk cb = new Blk();
+                                  cb.type = T_IMAGE;
+                                  cb.img = coverId;
+                                  cb.text = new SpannableStringBuilder("\uFFFC");
+                                  intro.add(cb);
+                              }
+                              if (!book.title.isEmpty()) intro.add(mk(T_TITLE, book.title));
+                              if (!book.author.isEmpty()) intro.add(mk(T_AUTH, book.author));
+                              if (seqName != null && !seqName.isEmpty()) intro.add(mk(T_SER, seqName + (seqNum != null && !seqNum.isEmpty() ? " #" + seqNum : "")));
+                              intro.addAll(annBlocks);
+                              if (!intro.isEmpty()) {
+                                  book.blocks.addAll(0, intro);
+                                  book.toc.add(new Object[]{book.title.isEmpty() ? "Начало" : book.title, 0, 1});
+                              }
+                          } else if (inDesc && !inBlock) {
+                              if (n.equals("annotation") && inAnn) {
+                                  inAnn = false;
+                                  while (book.blocks.size() > annStart) annBlocks.add(book.blocks.remove(annStart));
+                              }
                               if (n.equals("title-info")) inTitleInfo = false;
                               if (n.equals("author") && inTitleInfo) {
                                   authorDone = true;
@@ -782,6 +829,7 @@ jobs:
                               if (len > 0) {
                                   Blk b = new Blk();
                                   b.type = curType;
+                                  b.level = Math.max(1, secDepth);
                                   b.text = cur;
                                   book.blocks.add(b);
                                   if (curType == T_TITLE && tocPending) tocText.append(tocText.length() > 0 ? " " : "").append(cur);
@@ -825,7 +873,71 @@ jobs:
                   int block, ch; // позиция начала страницы
               }
 
+              static final class FontSet {
+                  Typeface reg = Typeface.SERIF, bold = Typeface.DEFAULT_BOLD, italic = Typeface.SERIF, bi = Typeface.SERIF;
+              }
+
+              /** Замена системного начертания на настоящее (курсив/жирный из файла шрифта). */
+              static final class FontSpan extends MetricAffectingSpan {
+                  final Typeface tf;
+
+                  FontSpan(Typeface tf) {
+                      this.tf = tf;
+                  }
+
+                  @Override
+                  public void updateDrawState(TextPaint tp) {
+                      tp.setTypeface(tf);
+                  }
+
+                  @Override
+                  public void updateMeasureState(TextPaint tp) {
+                      tp.setTypeface(tf);
+                  }
+              }
+
+              static Typeface asset(Context c, String name) {
+                  if (name == null) return null;
+                  try {
+                      return Typeface.createFromAsset(c.getAssets(), "nfonts/" + name + ".ttf");
+                  } catch (Throwable e) {
+                      return null;
+                  }
+              }
+
+              /** Те же шрифты, что в веб-читалке (в сборке они переводятся из WOFF в TTF). */
+              static FontSet loadFonts(Context c, String css) {
+                  String f = css == null ? "" : css.split(",")[0].replace("\"", "").replace("'", "").trim();
+                  String r = null, b = null, i = null, bi = null;
+                  Typeface sys = Typeface.SERIF;
+                  switch (f) {
+                      case "Lora": r = "Lora"; i = "Lora-Italic"; break;
+                      case "Bitter": r = "Bitter"; i = "Bitter-Italic"; break;
+                      case "Roboto": r = "Roboto"; i = "Roboto-Italic"; sys = Typeface.SANS_SERIF; break;
+                      case "Open Sans": r = "OpenSans"; i = "OpenSans-Italic"; sys = Typeface.SANS_SERIF; break;
+                      case "Source Sans 3": r = "SourceSans3"; i = "SourceSans3-Italic"; sys = Typeface.SANS_SERIF; break;
+                      case "Liberation Serif": r = "LibSerif-Regular"; b = "LibSerif-Bold"; i = "LibSerif-Italic"; bi = "LibSerif-BoldItalic"; break;
+                      case "Carlito": r = "Carlito-Regular"; b = "Carlito-Bold"; i = "Carlito-Italic"; bi = "Carlito-BoldItalic"; sys = Typeface.SANS_SERIF; break;
+                      case "DejaVu Sans Mono": r = "DejaVuMono-Regular"; b = "DejaVuMono-Bold"; i = "DejaVuMono-Italic"; bi = "DejaVuMono-BoldItalic"; sys = Typeface.MONOSPACE; break;
+                      case "Comic Relief": r = "ComicRelief-Regular"; b = "ComicRelief-Bold"; sys = Typeface.SANS_SERIF; break;
+                      case "system-ui": sys = Typeface.SANS_SERIF; break;
+                      default: break;
+                  }
+                  FontSet fs = new FontSet();
+                  Typeface base = asset(c, r);
+                  if (base == null) base = sys;
+                  fs.reg = base;
+                  Typeface t = asset(c, i);
+                  fs.italic = t != null ? t : Typeface.create(base, Typeface.ITALIC);
+                  t = asset(c, b);
+                  fs.bold = t != null ? t : Typeface.create(base, Typeface.BOLD);
+                  t = asset(c, bi);
+                  fs.bi = t != null ? t : Typeface.create(fs.italic, Typeface.BOLD);
+                  return fs;
+              }
+
               static final class Opts {
+                  FontSet fonts = new FontSet();
                   int bg = Color.parseColor("#faf6ec"), fg = Color.parseColor("#2a2a2a");
                   float size = 18f, lh = 1.4f, indent = 1.5f, para = 0f;
                   int mt = 16, mb = 16, ml = 18, mr = 18;
@@ -849,19 +961,34 @@ jobs:
                   if (tw < 100 || th < 100) return pages;
 
                   TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                  body.setTypeface(Typeface.SERIF);
+                  body.setTypeface(o.fonts.reg);
                   body.setTextSize(o.size * d);
                   body.setColor(o.fg);
-                  TextPaint head = new TextPaint(body);
-                  head.setTextSize(o.size * d * 1.35f);
-                  head.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+                  final float[] hs = {1.55f, 1.35f, 1.2f};
+                  TextPaint[] heads = new TextPaint[3];
+                  for (int hi = 0; hi < 3; hi++) {
+                      heads[hi] = new TextPaint(body);
+                      heads[hi].setTextSize(o.size * d * hs[hi]);
+                      heads[hi].setTypeface(o.fonts.bold);
+                  }
                   TextPaint sub = new TextPaint(body);
-                  sub.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
+                  sub.setTypeface(o.fonts.bold);
+                  TextPaint ann = new TextPaint(body);
+                  ann.setTextSize(o.size * d * 0.92f);
+                  TextPaint auth = new TextPaint(body);
+                  auth.setTypeface(o.fonts.italic);
+                  auth.setColor((o.fg & 0x00ffffff) | 0xD9000000);
+                  TextPaint ser = new TextPaint(body);
+                  ser.setTextSize(o.size * d * 0.9f);
+                  ser.setColor((o.fg & 0x00ffffff) | 0xA6000000);
                   try {
                       Locale loc = Locale.forLanguageTag(book.lang);
                       body.setTextLocale(loc);
-                      head.setTextLocale(loc);
+                      for (TextPaint hp : heads) hp.setTextLocale(loc);
                       sub.setTextLocale(loc);
+                      ann.setTextLocale(loc);
+                      auth.setTextLocale(loc);
+                      ser.setTextLocale(loc);
                   } catch (Exception ignore) {
                   }
                   int lineH = Math.round(body.getFontSpacing() * o.lh);
@@ -907,12 +1034,25 @@ jobs:
                       TextPaint p = body;
                       Layout.Alignment al = Layout.Alignment.ALIGN_NORMAL;
                       SpannableStringBuilder t = new SpannableStringBuilder(b.text);
+                      for (StyleSpan ss : t.getSpans(0, t.length(), StyleSpan.class)) {
+                          int sa = t.getSpanStart(ss), se = t.getSpanEnd(ss), st = ss.getStyle();
+                          t.removeSpan(ss);
+                          Typeface ftf = st == Typeface.BOLD ? o.fonts.bold : (st == Typeface.ITALIC ? o.fonts.italic : o.fonts.bi);
+                          t.setSpan(new FontSpan(ftf), sa, se, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                      }
                       boolean justify = o.justify;
                       if (b.type == T_TITLE) {
-                          p = head;
+                          p = heads[Math.min(3, Math.max(1, b.level)) - 1];
                           al = Layout.Alignment.ALIGN_CENTER;
-                          before = lineH;
-                          after = lineH / 2;
+                          before = Math.round(0.9f * p.getTextSize());
+                          after = Math.round(0.6f * p.getTextSize());
+                          justify = false;
+                      } else if (b.type == T_ANN) {
+                          p = ann;
+                          before = lineH / 6;
+                      } else if (b.type == T_AUTH || b.type == T_SER) {
+                          p = b.type == T_AUTH ? auth : ser;
+                          al = Layout.Alignment.ALIGN_CENTER;
                           justify = false;
                       } else if (b.type == T_SUB) {
                           p = sub;
@@ -931,7 +1071,7 @@ jobs:
                       StaticLayout.Builder sb = StaticLayout.Builder.obtain(t, 0, t.length(), p, tw)
                               .setAlignment(al)
                               .setIncludePad(false)
-                              .setLineSpacing(0f, b.type == T_TITLE ? 1.15f : o.lh)
+                              .setLineSpacing(0f, b.type == T_TITLE ? 1.2f : o.lh)
                               .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
                               .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_FULL);
                       if (Build.VERSION.SDK_INT >= 26) {
@@ -1039,6 +1179,7 @@ jobs:
                       opts.bg = prefs.getInt("o_bg", opts.bg);
                       opts.fg = prefs.getInt("o_fg", opts.fg);
                   }
+                  opts.fonts = loadFonts(this, ex.getString("font"));
                   brightness = prefs.getFloat("o_bright", -1f);
                   applyBrightness();
                   loadBookmarks();
@@ -2233,6 +2374,20 @@ jobs:
           }
           EOF
           ls -la "$PKG_DIR"
+      - name: Native fonts (WOFF to TTF for the Android reader)
+        continue-on-error: true
+        run: |
+          python3 -m pip install --user fonttools || python3 -m pip install --break-system-packages fonttools
+          mkdir -p android/app/src/main/assets/nfonts
+          python3 - << 'PY'
+          import glob, os
+          from fontTools.ttLib import TTFont
+          for f in glob.glob('www/fonts/*.woff'):
+              t = TTFont(f)
+              t.flavor = None
+              t.save('android/app/src/main/assets/nfonts/' + os.path.basename(f)[:-5] + '.ttf')
+          print(len(os.listdir('android/app/src/main/assets/nfonts')), 'fonts')
+          PY
       - name: Version number
         run: |
           # Растущий номер версии: Android не даёт поставить поверх «старую» версию
