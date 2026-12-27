@@ -91,3 +91,12 @@ export async function readFile(uri) {
   for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return u8.buffer;
 }
+
+/** Нативный экран чтения FB2: передаём книгу и оформление, Java рисует страницы сама. */
+export async function openNative(buf, opts) {
+  const u8 = new Uint8Array(buf);
+  let bin = '';
+  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
+  const r = await call('openNative', { ...opts, data: btoa(bin) });
+  return r !== null;
+}

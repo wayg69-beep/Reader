@@ -107,6 +107,7 @@ export const GLOBAL_DEFAULTS = {
   uiTheme: 'auto',
   ...LOOK_DEFAULTS,
   keepAwake: false,
+  nativeRead: false,
   swapPanels: false,
   flipDebug: false,
   profileCount: 4,
@@ -270,6 +271,7 @@ export const PAGES = [
     id: 'misc', title: 'Экран и прочее', hint: 'Экран, диагностика, расположение панелей',
     items: [
       SW('keepAwake', 'Не гасить экран при чтении'),
+      SW('nativeRead', 'Нативное чтение FB2 (бета): страницы рисует Android, а не веб-движок. Работает только в приложении'),
       SW('flipDebug', 'Диагностика листания (кнопка LOG вверху справа: журнал, копирование, отправка)'),
       SW('swapPanels', 'Поменять местами «Содержание» и «Настройки» (слева/справа)'),
       SW('autoFull', 'Полный экран при открытии книги'),

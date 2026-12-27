@@ -1040,7 +1040,29 @@ async function openBook(id) {
     const rec = await library.get(id);
     const blob = await library.getFile(id);
     if (!rec || !blob) throw new Error('Файл книги не найден в хранилище');
-    const book = await parseBook(rec.name, await blob.arrayBuffer());
+    const buf = await blob.arrayBuffer();
+    if (NATIVE && cfg.g.nativeRead && /\.fb2(\.zip)?$/i.test(rec.name)) {
+      const css = (k) => cfg.get(k);
+      rec.lastOpen = Date.now();
+      library.save(rec).catch(() => {});
+      const ok = await native.openNative(buf, {
+        name: rec.name,
+        bg: String(css('colorBg')),
+        fg: String(css('colorText')),
+        size: Number(css('fontSize')) || 18,
+        lh: Number(css('lineHeight')) || 1.4,
+        indent: Number(css('indent')) || 0,
+        para: Number(css('para')) || 0,
+        mt: Number(css('marginTop')) || 16,
+        mb: Number(css('marginBottom')) || 16,
+        ml: Number(css('marginLeft')) || 18,
+        mr: Number(css('marginRight')) || 18,
+        align: String(css('align') || 'justify'),
+      });
+      if (ok) return;
+      toast('Нативный экран недоступен в этой сборке — открываю обычным способом', 3500);
+    }
+    const book = await parseBook(rec.name, buf);
     await startReading(rec, book);
   } catch (e) {
     console.error(e);
