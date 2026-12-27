@@ -258,6 +258,20 @@ jobs:
               }
 
               @PluginMethod
+              public void getOverrides(PluginCall call) {
+                  android.content.SharedPreferences sp = getContext().getSharedPreferences("nativeReader", android.content.Context.MODE_PRIVATE);
+                  JSObject r = new JSObject();
+                  r.put("json", sp.getString("ov", "[]"));
+                  call.resolve(r);
+              }
+
+              @PluginMethod
+              public void clearOverrides(PluginCall call) {
+                  getContext().getSharedPreferences("nativeReader", android.content.Context.MODE_PRIVATE).edit().remove("ov").apply();
+                  call.resolve();
+              }
+
+              @PluginMethod
               public void getProgress(PluginCall call) {
                   String name = call.getString("name", "");
                   android.content.SharedPreferences sp = getContext().getSharedPreferences("nativeReader", android.content.Context.MODE_PRIVATE);
@@ -288,6 +302,8 @@ jobs:
                   i.putExtra("mr", call.getInt("mr", 18));
                   i.putExtra("keep", call.getBoolean("keep", false));
                   i.putExtra("font", call.getString("font", ""));
+                  i.putExtra("cfg", call.getString("cfg", "{}"));
+                  i.putExtra("profiles", call.getString("profiles", "[]"));
                   new Thread(() -> {
                       try {
                           byte[] bytes = Base64.decode(data, Base64.DEFAULT);
@@ -495,6 +511,14 @@ jobs:
           package com.alreader.webreader;
 
           import android.app.Activity;
+          import android.os.BatteryManager;
+          import android.text.TextUtils;
+          import android.text.style.RelativeSizeSpan;
+          import android.text.style.SuperscriptSpan;
+          import android.widget.ScrollView;
+          import org.json.JSONArray;
+          import org.json.JSONException;
+          import org.json.JSONObject;
           import android.text.style.MetricAffectingSpan;
           import android.content.ClipData;
           import android.content.ClipboardManager;
@@ -838,7 +862,6 @@ jobs:
                           } else if (inBlock && n.equals("a")) {
                               if (linkHref != null && linkHref.startsWith("#") && cur.length() > linkStart) {
                                   cur.setSpan(new NoteRef(linkHref.substring(1)), linkStart, cur.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                                  cur.setSpan(new ForegroundColorSpan(0xFF3B7BD9), linkStart, cur.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                               }
                               linkHref = null;
                           } else if (inBlock && (n.equals("strong") || n.equals("emphasis")) && !styleStack.isEmpty()) {
@@ -866,6 +889,8 @@ jobs:
                   int block;    // номер блока книги
                   String img;   // если это картинка
                   int iw;       // ширина картинки на странице
+                  int x;        // сдвиг колонки по горизонтали
+                  int cw;       // ширина колонки
               }
 
               static final class Page {
@@ -906,6 +931,46 @@ jobs:
               }
 
               /** Те же шрифты, что в веб-читалке (в сборке они переводятся из WOFF в TTF). */
+              static Typeface variable(Context c, String name, int wght) {
+                  if (name == null || Build.VERSION.SDK_INT < 26) return null;
+                  try {
+                      return new Typeface.Builder(c.getAssets(), "nfonts/" + name + ".ttf").setFontVariationSettings("'wght' " + wght).build();
+                  } catch (Throwable e) {
+                      return null;
+                  }
+              }
+
+              static FontSet loadFonts(Context c, String css, int weight, boolean bold, boolean italic) {
+                  FontSet fs = loadFonts(c, css);
+                  String f = css == null ? "" : css.split(",")[0].replace("\"", "").replace("'", "").trim();
+                  String r = null, i = null;
+                  switch (f) {
+                      case "Lora": r = "Lora"; i = "Lora-Italic"; break;
+                      case "Bitter": r = "Bitter"; i = "Bitter-Italic"; break;
+                      case "Roboto": r = "Roboto"; i = "Roboto-Italic"; break;
+                      case "Open Sans": r = "OpenSans"; i = "OpenSans-Italic"; break;
+                      case "Source Sans 3": r = "SourceSans3"; i = "SourceSans3-Italic"; break;
+                      default: break;
+                  }
+                  if (r != null && weight != 400) {
+                      Typeface v = variable(c, r, weight);
+                      if (v != null) fs.reg = v;
+                      Typeface vi = variable(c, i, weight);
+                      if (vi != null) fs.italic = vi;
+                  }
+                  if (r != null) {
+                      Typeface vb = variable(c, r, Math.min(900, Math.max(700, weight + 300)));
+                      if (vb != null) fs.bold = vb;
+                      Typeface vbi = variable(c, i, Math.min(900, Math.max(700, weight + 300)));
+                      if (vbi != null) fs.bi = vbi;
+                  }
+                  if (weight >= 600 && r == null) fs.reg = fs.bold;
+                  if (bold && italic) fs.reg = fs.bi;
+                  else if (bold) fs.reg = fs.bold;
+                  else if (italic) fs.reg = fs.italic;
+                  return fs;
+              }
+
               static FontSet loadFonts(Context c, String css) {
                   String f = css == null ? "" : css.split(",")[0].replace("\"", "").replace("'", "").trim();
                   String r = null, b = null, i = null, bi = null;
@@ -939,10 +1004,70 @@ jobs:
               static final class Opts {
                   FontSet fonts = new FontSet();
                   int bg = Color.parseColor("#faf6ec"), fg = Color.parseColor("#2a2a2a");
-                  float size = 18f, lh = 1.4f, indent = 1.5f, para = 0f;
-                  int mt = 16, mb = 16, ml = 18, mr = 18;
-                  boolean justify = true;
+                  int link = 0xFF3B7BD9, head = 0;
+                  float size = 18f, lh = 1.4f, indent = 1.5f, para = 0f, empty = 1f;
+                  float letter = 0f, word = 0f, alpha = 1f, gap = 40f;
+                  int mt = 16, mb = 16, ml = 18, mr = 18, cols = 1;
+                  String align = "justify";
+                  boolean hyph = true, sectionNew = false;
                   float density = 1f;
+              }
+
+              /** Настройки читалки: тот же набор, что в веб-части; изменения копятся в списке пар [ключ, значение]. */
+              static final class Cfg {
+                  JSONObject s = new JSONObject();
+                  JSONArray ov = new JSONArray();
+                  SharedPreferences sp;
+
+                  double d(String k, double def) {
+                      if (!s.has(k) || s.isNull(k)) return def;
+                      return s.optDouble(k, def);
+                  }
+
+                  int i(String k, int def) {
+                      return (int) Math.round(d(k, def));
+                  }
+
+                  boolean b(String k, boolean def) {
+                      return s.has(k) && !s.isNull(k) ? s.optBoolean(k, def) : def;
+                  }
+
+                  String str(String k, String def) {
+                      Object o = s.opt(k);
+                      return o == null || o == JSONObject.NULL ? def : String.valueOf(o);
+                  }
+
+                  JSONArray arr(String k) {
+                      return s.optJSONArray(k);
+                  }
+
+                  String at(String k, int idx, String def) {
+                      JSONArray a = arr(k);
+                      if (a == null || idx < 0 || idx >= a.length()) return def;
+                      return a.optString(idx, def);
+                  }
+
+                  void local(String k, Object v) {
+                      try {
+                          s.put(k, v);
+                      } catch (JSONException ignore) {
+                      }
+                  }
+
+                  void set(String k, Object v) {
+                      local(k, v);
+                      try {
+                          JSONArray pair = new JSONArray();
+                          pair.put(k);
+                          pair.put(v);
+                          int n = ov.length();
+                          JSONArray last = n > 0 ? ov.optJSONArray(n - 1) : null;
+                          if (last != null && k.equals(last.optString(0))) ov.put(n - 1, pair);
+                          else ov.put(pair);
+                      } catch (JSONException ignore) {
+                      }
+                      if (sp != null) sp.edit().putString("ov", ov.toString()).apply();
+                  }
               }
 
               static int color(String s, int def) {
@@ -953,52 +1078,95 @@ jobs:
                   }
               }
 
-              static List<Page> paginate(Book book, Opts o, int w, int h, int top, int bottom, int gen, int[] genRef) {
-                  List<Page> pages = new ArrayList<>();
-                  float d = o.density;
-                  int tw = w - (int) ((o.ml + o.mr) * d);
-                  int th = h - top - bottom;
-                  if (tw < 100 || th < 100) return pages;
+              /** Раскладка по страницам и колонкам. */
+              static final class Pager {
+                  final List<Page> pages = new ArrayList<>();
+                  Page page = new Page();
+                  int y = 0, col = 0, n = 1;
 
+                  void nextCol() {
+                      if (col + 1 < n) {
+                          col++;
+                          y = 0;
+                      } else {
+                          pages.add(page);
+                          page = new Page();
+                          col = 0;
+                          y = 0;
+                      }
+                  }
+
+                  void nextPage() {
+                      if (!page.segs.isEmpty()) pages.add(page);
+                      page = new Page();
+                      col = 0;
+                      y = 0;
+                  }
+              }
+
+              static List<Page> paginate(Book book, Opts o, int w, int h, int top, int bottom, int gen, int[] genRef) {
+                  float d = o.density;
+                  int full = w - (int) ((o.ml + o.mr) * d);
+                  int n = Math.max(1, o.cols);
+                  int gap = Math.round(o.gap * d);
+                  int tw = (full - gap * (n - 1)) / n;
+                  int th = h - top - bottom;
+                  Pager pg = new Pager();
+                  pg.n = n;
+                  if (tw < 80 || th < 100) return pg.pages;
+
+                  int bodyColor = (o.fg & 0x00ffffff) | (Math.round(255 * o.alpha) << 24);
+                  int headColor = o.head != 0 ? o.head : bodyColor;
                   TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
                   body.setTypeface(o.fonts.reg);
                   body.setTextSize(o.size * d);
-                  body.setColor(o.fg);
+                  body.setColor(bodyColor);
                   final float[] hs = {1.55f, 1.35f, 1.2f};
                   TextPaint[] heads = new TextPaint[3];
                   for (int hi = 0; hi < 3; hi++) {
                       heads[hi] = new TextPaint(body);
                       heads[hi].setTextSize(o.size * d * hs[hi]);
                       heads[hi].setTypeface(o.fonts.bold);
+                      heads[hi].setColor(headColor);
                   }
                   TextPaint sub = new TextPaint(body);
                   sub.setTypeface(o.fonts.bold);
+                  sub.setColor(headColor);
                   TextPaint ann = new TextPaint(body);
                   ann.setTextSize(o.size * d * 0.92f);
                   TextPaint auth = new TextPaint(body);
                   auth.setTypeface(o.fonts.italic);
-                  auth.setColor((o.fg & 0x00ffffff) | 0xD9000000);
+                  auth.setColor((bodyColor & 0x00ffffff) | 0xD9000000);
                   TextPaint ser = new TextPaint(body);
                   ser.setTextSize(o.size * d * 0.9f);
-                  ser.setColor((o.fg & 0x00ffffff) | 0xA6000000);
+                  ser.setColor((bodyColor & 0x00ffffff) | 0xA6000000);
+                  TextPaint[] all = {body, heads[0], heads[1], heads[2], sub, ann, auth, ser};
+                  Locale loc = null;
                   try {
-                      Locale loc = Locale.forLanguageTag(book.lang);
-                      body.setTextLocale(loc);
-                      for (TextPaint hp : heads) hp.setTextLocale(loc);
-                      sub.setTextLocale(loc);
-                      ann.setTextLocale(loc);
-                      auth.setTextLocale(loc);
-                      ser.setTextLocale(loc);
+                      loc = Locale.forLanguageTag(book.lang);
                   } catch (Exception ignore) {
                   }
+                  for (TextPaint tp : all) {
+                      if (loc != null) tp.setTextLocale(loc);
+                      tp.setLetterSpacing(o.letter);
+                      if (Build.VERSION.SDK_INT >= 29) tp.setWordSpacing(o.word * tp.getTextSize());
+                  }
                   int lineH = Math.round(body.getFontSpacing() * o.lh);
+                  Layout.Alignment bodyAlign = o.align.equals("right") ? Layout.Alignment.ALIGN_OPPOSITE
+                          : (o.align.equals("center") ? Layout.Alignment.ALIGN_CENTER : Layout.Alignment.ALIGN_NORMAL);
+                  boolean bodyJustify = o.align.equals("justify");
 
-                  Page page = new Page();
-                  int y = 0;
-                  boolean pageHasText = false;
                   for (int bi = 0; bi < book.blocks.size(); bi++) {
                       if (genRef[0] != gen) return null; // отменено
                       Blk b = book.blocks.get(bi);
+                      if (o.sectionNew && b.type == T_TITLE && b.level == 2 && !pg.page.segs.isEmpty()) pg.nextPage();
+                      if (b.type == T_EMPTY) {
+                          if (pg.y > 0) {
+                              pg.y += Math.round(o.empty * o.size * d);
+                              if (pg.y >= th) pg.nextCol();
+                          }
+                          continue;
+                      }
                       if (b.type == T_IMAGE) {
                           byte[] data = book.images.get(b.img);
                           if (data == null) continue;
@@ -1008,31 +1176,27 @@ jobs:
                           if (bo.outWidth <= 0 || bo.outHeight <= 0) continue;
                           float sc = Math.min(Math.min((float) tw / bo.outWidth, (float) th / bo.outHeight), 2f);
                           int dw = Math.max(1, Math.round(bo.outWidth * sc)), dh = Math.max(1, Math.round(bo.outHeight * sc));
-                          if (pageHasText) y += lineH / 2;
-                          if (y + dh > th && pageHasText) {
-                              pages.add(page);
-                              page = new Page();
-                              y = 0;
-                              pageHasText = false;
-                          }
-                          if (!pageHasText) {
-                              page.block = bi;
-                              page.ch = 0;
-                              pageHasText = true;
+                          if (pg.y > 0) pg.y += lineH / 2;
+                          if (pg.y > 0 && pg.y + dh > th) pg.nextCol();
+                          if (pg.page.segs.isEmpty()) {
+                              pg.page.block = bi;
+                              pg.page.ch = 0;
                           }
                           Seg is = new Seg();
                           is.img = b.img;
                           is.iw = dw;
                           is.h = dh;
-                          is.y = y;
+                          is.y = pg.y;
                           is.block = bi;
-                          page.segs.add(is);
-                          y += dh + lineH / 2;
+                          is.x = pg.col * (tw + gap);
+                          is.cw = tw;
+                          pg.page.segs.add(is);
+                          pg.y += dh + lineH / 2;
                           continue;
                       }
                       int before = 0, after = 0;
                       TextPaint p = body;
-                      Layout.Alignment al = Layout.Alignment.ALIGN_NORMAL;
+                      Layout.Alignment al = bodyAlign;
                       SpannableStringBuilder t = new SpannableStringBuilder(b.text);
                       for (StyleSpan ss : t.getSpans(0, t.length(), StyleSpan.class)) {
                           int sa = t.getSpanStart(ss), se = t.getSpanEnd(ss), st = ss.getStyle();
@@ -1040,7 +1204,13 @@ jobs:
                           Typeface ftf = st == Typeface.BOLD ? o.fonts.bold : (st == Typeface.ITALIC ? o.fonts.italic : o.fonts.bi);
                           t.setSpan(new FontSpan(ftf), sa, se, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
                       }
-                      boolean justify = o.justify;
+                      for (NoteRef nr : t.getSpans(0, t.length(), NoteRef.class)) {
+                          int sa = t.getSpanStart(nr), se = t.getSpanEnd(nr);
+                          t.setSpan(new ForegroundColorSpan(o.link), sa, se, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                          t.setSpan(new RelativeSizeSpan(0.78f), sa, se, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                          t.setSpan(new SuperscriptSpan(), sa, se, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                      }
+                      boolean justify = bodyJustify;
                       if (b.type == T_TITLE) {
                           p = heads[Math.min(3, Math.max(1, b.level)) - 1];
                           al = Layout.Alignment.ALIGN_CENTER;
@@ -1060,8 +1230,6 @@ jobs:
                           before = lineH / 2;
                           after = lineH / 3;
                           justify = false;
-                      } else if (b.type == T_EMPTY) {
-                          justify = false;
                       } else {
                           before = Math.round(o.para * o.size * d);
                           if (o.indent > 0) {
@@ -1073,35 +1241,27 @@ jobs:
                               .setIncludePad(false)
                               .setLineSpacing(0f, b.type == T_TITLE ? 1.2f : o.lh)
                               .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
-                              .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_FULL);
+                              .setHyphenationFrequency(o.hyph ? Layout.HYPHENATION_FREQUENCY_FULL : Layout.HYPHENATION_FREQUENCY_NONE);
                       if (Build.VERSION.SDK_INT >= 26) {
                           sb.setJustificationMode(justify ? Layout.JUSTIFICATION_MODE_INTER_WORD : Layout.JUSTIFICATION_MODE_NONE);
                       }
                       StaticLayout lay = sb.build();
 
-                      if (pageHasText) y += before;
-                      else y += 0;
+                      if (pg.y > 0) pg.y += before;
                       int lines = lay.getLineCount();
                       int l = 0;
                       while (l < lines) {
                           int lh1 = lay.getLineBottom(l) - lay.getLineTop(l);
-                          if (y + lh1 > th && pageHasText) {
-                              pages.add(page);
-                              page = new Page();
-                              y = 0;
-                              pageHasText = false;
+                          if (pg.y > 0 && pg.y + lh1 > th) pg.nextCol();
+                          if (pg.page.segs.isEmpty()) {
+                              pg.page.block = bi;
+                              pg.page.ch = lay.getLineStart(l);
                           }
-                          if (!pageHasText) {
-                              page.block = bi;
-                              page.ch = lay.getLineStart(l);
-                              pageHasText = true;
-                          }
-                          // сколько строк уместится
                           int e = l;
                           int acc = 0;
                           while (e < lines) {
                               int hh = lay.getLineBottom(e) - lay.getLineTop(e);
-                              if (y + acc + hh > th && e > l) break;
+                              if (pg.y + acc + hh > th && e > l) break;
                               acc += hh;
                               e++;
                           }
@@ -1110,20 +1270,18 @@ jobs:
                           s.block = bi;
                           s.from = l;
                           s.to = e;
-                          s.y = y;
+                          s.y = pg.y;
                           s.h = acc;
-                          page.segs.add(s);
-                          y += acc;
+                          s.x = pg.col * (tw + gap);
+                          s.cw = tw;
+                          pg.page.segs.add(s);
+                          pg.y += acc;
                           l = e;
                       }
-                      y += after;
-                      if (b.type == T_EMPTY && !pageHasText) {
-                          // пустая строка в начале страницы не нужна
-                          y = 0;
-                      }
+                      pg.y += after;
                   }
-                  if (!page.segs.isEmpty()) pages.add(page);
-                  return pages;
+                  if (!pg.page.segs.isEmpty()) pg.pages.add(pg.page);
+                  return pg.pages;
               }
 
               // ------------------------------------------------------------------ экран
@@ -1136,6 +1294,11 @@ jobs:
               private TextView titleTv, infoTv;
               private SeekBar seek;
               private boolean barsOn = false;
+              final Cfg cfg = new Cfg();
+              JSONArray profilesJson = new JSONArray();
+              FrameLayout rootView;
+              WindowInsetsControllerCompat ctl;
+              boolean fullOn = true;
               private final List<int[]> bms = new ArrayList<>();
 
               static final class Hl {
@@ -1156,31 +1319,21 @@ jobs:
                       return;
                   }
                   opts.density = getResources().getDisplayMetrics().density;
-                  opts.bg = color(ex.getString("bg"), opts.bg);
-                  opts.fg = color(ex.getString("fg"), opts.fg);
-                  opts.size = ex.getFloat("size", 18f);
-                  opts.lh = ex.getFloat("lh", 1.4f);
-                  opts.indent = ex.getFloat("indent", 1.5f);
-                  opts.para = ex.getFloat("para", 0f);
-                  opts.mt = ex.getInt("mt", 16);
-                  opts.mb = ex.getInt("mb", 16);
-                  opts.ml = ex.getInt("ml", 18);
-                  opts.mr = ex.getInt("mr", 18);
-                  opts.justify = !"left".equals(ex.getString("align"));
                   String name = ex.getString("name", "book");
                   key = Integer.toHexString(name.hashCode());
                   prefs = getSharedPreferences("nativeReader", Context.MODE_PRIVATE);
-                  keepAwake = ex.getBoolean("keep", false);
-                  if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                  // свои настройки внутри нативного экрана (перекрывают настройки из веб-части)
-                  if (prefs.contains("o_size")) opts.size = prefs.getFloat("o_size", opts.size);
-                  if (prefs.contains("o_lh")) opts.lh = prefs.getFloat("o_lh", opts.lh);
-                  if (prefs.contains("o_bg")) {
-                      opts.bg = prefs.getInt("o_bg", opts.bg);
-                      opts.fg = prefs.getInt("o_fg", opts.fg);
+                  prefs.edit().remove("ov").apply();
+                  cfg.sp = prefs;
+                  try {
+                      cfg.s = new JSONObject(ex.getString("cfg", "{}"));
+                  } catch (Exception ignore) {
                   }
-                  opts.fonts = loadFonts(this, ex.getString("font"));
-                  brightness = prefs.getFloat("o_bright", -1f);
+                  try {
+                      profilesJson = new JSONArray(ex.getString("profiles", "[]"));
+                  } catch (Exception ignore) {
+                  }
+                  applyCfg();
+                  syncBrightness();
                   applyBrightness();
                   loadBookmarks();
                   loadHl();
@@ -1191,11 +1344,12 @@ jobs:
                               WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
                   }
                   getWindow().getDecorView().setBackgroundColor(opts.bg);
-                  WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
-                  c.hide(WindowInsetsCompat.Type.systemBars());
-                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                  ctl = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
+                  ctl.hide(WindowInsetsCompat.Type.systemBars());
+                  ctl.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
 
                   FrameLayout root = new FrameLayout(this);
+                  rootView = root;
                   root.setBackgroundColor(opts.bg);
                   view = new PageView(this);
                   root.addView(view, new FrameLayout.LayoutParams(-1, -1));
@@ -1225,7 +1379,7 @@ jobs:
                   row.addView(barBtn("Закладки", v -> showBookmarks()));
                   row.addView(barBtn("+ Закладка", v -> toggleBookmark()));
                   row.addView(barBtn("Поиск", v -> showSearch()));
-                  row.addView(barBtn("Вид", v -> showLook()));
+                  row.addView(barBtn("Настройки", v -> showSettings()));
                   panel.addView(row);
                   LinearLayout row2 = new LinearLayout(this);
                   row2.setOrientation(LinearLayout.HORIZONTAL);
@@ -1618,107 +1772,544 @@ jobs:
                   getWindow().setAttributes(lp);
               }
 
-              void applyTheme(int bg, int fg) {
-                  opts.bg = bg;
-                  opts.fg = fg;
-                  getWindow().getDecorView().setBackgroundColor(bg);
-                  prefs.edit().putInt("o_bg", bg).putInt("o_fg", fg).apply();
+              // ------------------------------------------------------------------ настройки
+              static final String[][] FONT_LIST = {
+                  {"Georgia, \"Times New Roman\", serif", "Georgia (системный)"},
+                  {"Lora, Georgia, serif", "Lora"},
+                  {"Bitter, Georgia, serif", "Bitter"},
+                  {"\"Liberation Serif\", \"Times New Roman\", Times, serif", "Times (Liberation Serif)"},
+                  {"\"Noto Serif\", \"Droid Serif\", Georgia, serif", "Noto Serif (системный)"},
+                  {"serif", "Системный с засечками"},
+                  {"Roboto, Arial, sans-serif", "Roboto"},
+                  {"\"Open Sans\", Arial, sans-serif", "Open Sans"},
+                  {"\"Source Sans 3\", Arial, sans-serif", "Source Sans"},
+                  {"Carlito, Calibri, sans-serif", "Carlito (как Calibri)"},
+                  {"system-ui, -apple-system, \"Segoe UI\", Roboto, sans-serif", "Системный без засечек"},
+                  {"\"DejaVu Sans Mono\", \"Courier New\", monospace", "Моноширинный (DejaVu Mono)"},
+                  {"\"Comic Relief\", cursive", "Рукописный (Comic Relief)"},
+              };
+              static final String[] ACT_ID = {"none", "next", "prev", "next10", "prev10", "nextch", "prevch", "menu", "toc", "bookmarks", "addbm",
+                  "highlight", "search", "settings", "library", "fontup", "fontdown", "brightup", "brightdown", "profile", "fullscreen", "back",
+                  "start", "end", "status"};
+              static final String[] ACT_NAME = {"Ничего", "Страница вперёд", "Страница назад", "Вперёд на 10 страниц", "Назад на 10 страниц",
+                  "Следующая глава", "Предыдущая глава", "Меню", "Содержание", "Закладки", "Быстрая закладка", "Выделение текста", "Поиск",
+                  "Настройки", "В библиотеку", "Шрифт крупнее", "Шрифт мельче", "Ярче", "Темнее", "Следующий профиль", "Полный экран",
+                  "Вернуться после ссылки", "В начало книги", "В конец книги", "Показать/скрыть строку состояния"};
+              static final String[] ACT_SHORT = {"—", "Вперёд", "Назад", "+10 стр.", "−10 стр.", "След. глава", "Пред. глава", "Меню", "Содержание",
+                  "Закладки", "Закладка", "Выделение", "Поиск", "Настройки", "В библиотеку", "Шрифт +", "Шрифт −", "Ярче", "Темнее", "Профиль",
+                  "Полный экран", "Назад по ссылке", "В начало", "В конец", "Статус"};
+
+              void applyCfg() {
+                  opts.size = (float) cfg.d("fontSize", 20);
+                  opts.lh = (float) cfg.d("lineHeight", 1.45);
+                  opts.indent = (float) cfg.d("indent", 1.4);
+                  opts.para = (float) cfg.d("para", 0);
+                  opts.empty = (float) cfg.d("emptyLine", 1);
+                  opts.mt = cfg.i("marginTop", 18);
+                  opts.mb = cfg.i("marginBottom", 18);
+                  opts.ml = cfg.i("marginLeft", 22);
+                  opts.mr = cfg.i("marginRight", 22);
+                  opts.bg = color(cfg.str("colorBg", ""), Color.parseColor("#fbf8f1"));
+                  opts.fg = color(cfg.str("colorText", ""), Color.parseColor("#1f1d1a"));
+                  opts.link = color(cfg.str("colorLink", ""), 0xFF3B7BD9);
+                  String hc = cfg.str("colorHeading", "");
+                  opts.head = hc.isEmpty() ? 0 : color(hc, 0);
+                  opts.alpha = Math.max(0.2f, Math.min(1f, (float) cfg.d("textOpacity", 100) / 100f));
+                  opts.letter = (float) cfg.d("letterSpacing", 0);
+                  opts.word = (float) cfg.d("wordSpacing", 0);
+                  opts.align = cfg.str("align", "justify");
+                  opts.hyph = cfg.b("hyphens", true);
+                  opts.sectionNew = cfg.b("sectionNewPage", false);
+                  opts.gap = (float) cfg.d("colGap", 40);
+                  String cs = cfg.str("columns", "auto");
+                  if (cs.equals("auto")) {
+                      float wdp = getResources().getDisplayMetrics().widthPixels / opts.density;
+                      opts.cols = wdp >= 900 ? 2 : 1;
+                  } else {
+                      try {
+                          opts.cols = Math.max(1, Math.min(3, Integer.parseInt(cs)));
+                      } catch (Exception e) {
+                          opts.cols = 1;
+                      }
+                  }
+                  opts.fonts = loadFonts(this, cfg.str("fontFamily", ""), cfg.i("weight", 400), cfg.b("bold", false), cfg.b("italic", false));
+                  getWindow().getDecorView().setBackgroundColor(opts.bg);
+                  if (rootView != null) rootView.setBackgroundColor(opts.bg);
+                  keepAwake = cfg.b("keepAwake", false);
+                  if (keepAwake) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                  else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
               }
 
+              void syncBrightness() {
+                  int bv = cfg.i("brightness", 0);
+                  brightness = bv > 0 ? Math.max(0.02f, bv / 100f) : -1f;
+              }
+
+              void changeFont(int delta) {
+                  int ns = Math.max(10, Math.min(60, cfg.i("fontSize", 20) + delta));
+                  if (ns == cfg.i("fontSize", 20)) return;
+                  cfg.set("fontSize", ns);
+                  applyCfg();
+                  view.repaginate();
+                  Toast.makeText(this, "Шрифт: " + ns, Toast.LENGTH_SHORT).show();
+              }
+
+              void changeBrightness(float delta) {
+                  float b0 = brightness < 0 ? 0.5f : brightness;
+                  brightness = Math.max(0.02f, Math.min(1f, b0 + delta));
+                  applyBrightness();
+                  cfg.set("brightness", Math.round(brightness * 100));
+              }
+
+              void switchProfile(int idx) {
+                  JSONObject p = profilesJson.optJSONObject(idx);
+                  if (p == null) return;
+                  java.util.Iterator<String> it = p.keys();
+                  while (it.hasNext()) {
+                      String k = it.next();
+                      if (k.equals("name") || k.equals("styles")) continue;
+                      cfg.local(k, p.opt(k));
+                  }
+                  cfg.set("profile", idx);
+                  applyCfg();
+                  syncBrightness();
+                  applyBrightness();
+                  view.repaginate();
+                  Toast.makeText(this, "Профиль: " + p.optString("name", "" + (idx + 1)), Toast.LENGTH_SHORT).show();
+              }
+
+              void nextProfile() {
+                  int n = Math.max(1, cfg.i("profileCount", 4));
+                  int cur = cfg.i("profile", 0);
+                  JSONArray cyc = cfg.arr("cycle");
+                  for (int k = 1; k <= n; k++) {
+                      int c = (cur + k) % n;
+                      if (cyc == null || cyc.optBoolean(c, true)) {
+                          switchProfile(c);
+                          return;
+                      }
+                  }
+              }
+
+              int chapterStart(int block) {
+                  int best = -1;
+                  if (book != null) for (Object[] t : book.toc) if ((Integer) t[1] <= block) best = (Integer) t[1];
+                  return best;
+              }
+
+              void chapterJump(int dirn) {
+                  if (view.pages.isEmpty() || book == null || book.toc.isEmpty()) return;
+                  Page pg = view.pages.get(view.cur);
+                  if (dirn > 0) {
+                      for (Object[] t : book.toc) {
+                          if ((Integer) t[1] > pg.block) {
+                              view.jumpTo((Integer) t[1], 0);
+                              return;
+                          }
+                      }
+                  } else {
+                      int cs = chapterStart(pg.block);
+                      if (cs >= 0 && (cs < pg.block || pg.ch > 0)) {
+                          view.jumpTo(cs, 0);
+                          return;
+                      }
+                      int prev = -1;
+                      for (Object[] t : book.toc) if ((Integer) t[1] < pg.block) prev = (Integer) t[1];
+                      if (prev >= 0) view.jumpTo(prev, 0);
+                  }
+              }
+
+              void doAction(String a) {
+                  if (a == null || view == null || view.pages.isEmpty()) return;
+                  int n = view.pages.size();
+                  switch (a) {
+                      case "next": view.goTo(view.cur + 1, true); break;
+                      case "prev": view.goTo(view.cur - 1, true); break;
+                      case "next10": view.goTo(view.cur + 10, false); break;
+                      case "prev10": view.goTo(view.cur - 10, false); break;
+                      case "nextch": chapterJump(1); break;
+                      case "prevch": chapterJump(-1); break;
+                      case "menu": toggleBars(); break;
+                      case "toc": showToc(); break;
+                      case "bookmarks": showBookmarks(); break;
+                      case "addbm": toggleBookmark(); break;
+                      case "search": showSearch(); break;
+                      case "settings": showSettings(); break;
+                      case "library": finish(); break;
+                      case "fontup": changeFont(1); break;
+                      case "fontdown": changeFont(-1); break;
+                      case "brightup": changeBrightness(0.1f); break;
+                      case "brightdown": changeBrightness(-0.1f); break;
+                      case "profile": nextProfile(); break;
+                      case "fullscreen":
+                          fullOn = !fullOn;
+                          if (fullOn) ctl.hide(WindowInsetsCompat.Type.systemBars());
+                          else ctl.show(WindowInsetsCompat.Type.systemBars());
+                          break;
+                      case "start": view.goTo(0, false); break;
+                      case "end": view.goTo(n - 1, false); break;
+                      case "status":
+                          cfg.set("status", !cfg.b("status", true));
+                          view.repaginate();
+                          break;
+                      default: break;
+                  }
+              }
+
+              // ---- окно настроек: разделы и строки
               final boolean[] lookDirty = new boolean[1];
 
-              void showLook() {
+              void setCfg(String key, Object val) {
+                  cfg.set(key, val);
+                  lookDirty[0] = true;
+                  if (key.equals("brightness")) {
+                      syncBrightness();
+                      applyBrightness();
+                  }
+              }
+
+              String fmtVal(double v, double step, String unit) {
+                  String t = step >= 1 ? String.valueOf(Math.round(v)) : (step >= 0.1 ? String.format(Locale.US, "%.1f", v) : String.format(Locale.US, "%.2f", v));
+                  return t + (unit.isEmpty() ? "" : " " + unit);
+              }
+
+              View head(String t) {
+                  TextView h = new TextView(this);
+                  h.setText(t);
+                  h.setTextColor(0xFF8CC8FF);
+                  h.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+                  h.setPadding(0, dp(16), 0, dp(4));
+                  return h;
+              }
+
+              View rangeRow(final String key, final String label, final double min, final double max, final double step, final String unit) {
+                  LinearLayout r = new LinearLayout(this);
+                  r.setOrientation(LinearLayout.VERTICAL);
+                  r.setPadding(0, dp(8), 0, 0);
+                  final TextView lab = new TextView(this);
+                  double cur = cfg.d(key, min);
+                  lab.setText(label + ": " + fmtVal(cur, step, unit));
+                  r.addView(lab);
+                  SeekBar sb = new SeekBar(this);
+                  sb.setMax((int) Math.round((max - min) / step));
+                  sb.setProgress((int) Math.round((Math.max(min, Math.min(max, cur)) - min) / step));
+                  sb.setOnSeekBarChangeListener(new SimpleSeek() {
+                      @Override
+                      void on(int p, boolean user) {
+                          if (!user) return;
+                          double v = Math.round((min + p * step) * 1000.0) / 1000.0;
+                          lab.setText(label + ": " + fmtVal(v, step, unit));
+                          if (step >= 1) setCfg(key, (int) Math.round(v));
+                          else setCfg(key, v);
+                      }
+                  });
+                  r.addView(sb);
+                  return r;
+              }
+
+              View switchRow(final String key, String label, boolean def) {
+                  android.widget.Switch sw = new android.widget.Switch(this);
+                  sw.setText(label);
+                  sw.setChecked(cfg.b(key, def));
+                  sw.setPadding(0, dp(10), 0, dp(10));
+                  sw.setOnCheckedChangeListener((bv, on) -> setCfg(key, on));
+                  return sw;
+              }
+
+              View selectRow(final String key, final String label, final String[] vals, final String[] names, final String def) {
+                  final TextView t = new TextView(this);
+                  t.setPadding(0, dp(12), 0, dp(12));
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  String cur = cfg.str(key, def);
+                  String nm = cur;
+                  for (int i = 0; i < vals.length; i++) if (vals[i].equals(cur)) nm = names[i];
+                  t.setText(label + ": " + nm);
+                  t.setOnClickListener(v -> dlg().setTitle(label).setItems(names, (dd, i) -> {
+                      if (key.equals("weight")) setCfg(key, Integer.parseInt(vals[i]));
+                      else if (key.equals("profile")) {
+                          switchProfile(Integer.parseInt(vals[i]));
+                          lookDirty[0] = false;
+                      } else setCfg(key, vals[i]);
+                      t.setText(label + ": " + names[i]);
+                  }).show());
+                  return t;
+              }
+
+              View colorRow(final String key, final String label, final boolean optional) {
+                  final TextView t = new TextView(this);
+                  t.setPadding(0, dp(12), 0, dp(12));
+                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                  final Runnable upd = () -> {
+                      String c = cfg.str(key, "");
+                      t.setText(label + ": " + (c.isEmpty() ? "как в тексте" : c));
+                      int col = c.isEmpty() ? 0 : color(c, 0);
+                      android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+                      g.setColor(col == 0 ? 0x22FFFFFF : col);
+                      g.setStroke(dp(1), 0x88FFFFFF);
+                      g.setSize(dp(22), dp(22));
+                      g.setCornerRadius(dp(5));
+                      t.setCompoundDrawablesWithIntrinsicBounds(null, null, g, null);
+                  };
+                  upd.run();
+                  t.setOnClickListener(v -> pickColorDialog(key, label, optional, upd));
+                  return t;
+              }
+
+              void pickColorDialog(final String key, String label, boolean optional, final Runnable done) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(dp(20), dp(10), dp(20), 0);
+                  final EditText et = new EditText(this);
+                  et.setSingleLine(true);
+                  String cur = cfg.str(key, "");
+                  et.setText(cur.isEmpty() ? "#" : cur);
+                  box.addView(et);
+                  final String[] pal = {"#000000", "#1f1d1a", "#3b2f1e", "#555555", "#888888", "#cfcfcf", "#ffffff", "#fbf8f1",
+                      "#f4ecd8", "#1c1c1e", "#2b2f36", "#141b2d", "#b3261e", "#d9822b", "#2e7d32", "#1565c0", "#6a1b9a", "#7fb2ff"};
+                  LinearLayout row = null;
+                  for (int i = 0; i < pal.length; i++) {
+                      if (i % 6 == 0) {
+                          row = new LinearLayout(this);
+                          row.setPadding(0, dp(8), 0, 0);
+                          box.addView(row);
+                      }
+                      View sw = new View(this);
+                      sw.setBackgroundColor(Color.parseColor(pal[i]));
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(38), 1f);
+                      lp.setMargins(dp(3), 0, dp(3), 0);
+                      sw.setLayoutParams(lp);
+                      final String hex = pal[i];
+                      sw.setOnClickListener(v -> et.setText(hex));
+                      row.addView(sw);
+                  }
+                  AlertDialog.Builder bd = dlg().setTitle(label).setView(box).setPositiveButton("Готово", (dd, w) -> {
+                      String t = et.getText().toString().trim();
+                      try {
+                          Color.parseColor(t);
+                          setCfg(key, t);
+                          done.run();
+                      } catch (Exception ex) {
+                          Toast.makeText(this, "Нужен цвет вида #rrggbb", Toast.LENGTH_SHORT).show();
+                      }
+                  }).setNegativeButton("Отмена", null);
+                  if (optional) bd.setNeutralButton("Как в тексте", (dd, w) -> {
+                      setCfg(key, "");
+                      done.run();
+                  });
+                  bd.show();
+              }
+
+              View gridRow(final String key, String label) {
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  for (int r = 0; r < 3; r++) {
+                      LinearLayout line = new LinearLayout(this);
+                      for (int c = 0; c < 3; c++) {
+                          final int idx = r * 3 + c;
+                          final TextView cell = new TextView(this);
+                          cell.setGravity(Gravity.CENTER);
+                          cell.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                          cell.setBackgroundColor(0x33FFFFFF);
+                          cell.setPadding(dp(2), dp(14), dp(2), dp(14));
+                          LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                          lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                          cell.setLayoutParams(lp);
+                          cell.setText(actShort(cfg.at(key, idx, "none")));
+                          cell.setOnClickListener(v -> dlg().setTitle(label + ": зона " + (idx + 1)).setItems(ACT_NAME, (dd, i) -> {
+                              JSONArray old = cfg.arr(key);
+                              JSONArray na = new JSONArray();
+                              try {
+                                  for (int k = 0; k < 9; k++) na.put(k == idx ? ACT_ID[i] : (old != null ? old.optString(k, "none") : "none"));
+                              } catch (Exception ignore) {
+                              }
+                              setCfg(key, na);
+                              cell.setText(ACT_SHORT[i]);
+                          }).show());
+                          line.addView(cell);
+                      }
+                      box.addView(line);
+                  }
+                  return box;
+              }
+
+              static String actShort(String id) {
+                  for (int i = 0; i < ACT_ID.length; i++) if (ACT_ID[i].equals(id)) return ACT_SHORT[i];
+                  return id;
+              }
+
+              View actRow(String key, String label, String def, boolean withZone) {
+                  int off = withZone ? 1 : 0;
+                  String[] vals = new String[ACT_ID.length + off], names = new String[ACT_ID.length + off];
+                  if (withZone) {
+                      vals[0] = "zone";
+                      names[0] = "Как обычный тап по зоне";
+                  }
+                  for (int i = 0; i < ACT_ID.length; i++) {
+                      vals[i + off] = ACT_ID[i];
+                      names[i + off] = ACT_NAME[i];
+                  }
+                  return selectRow(key, label, vals, names, def);
+              }
+
+              void showSettings() {
+                  final String[] items = {"Шрифт и текст", "Страница и колонки", "Цвета и яркость", "Профиль", "Строка состояния", "Тапы и жесты", "Экран"};
+                  dlg().setTitle("Настройки").setItems(items, (dd, i) -> showSection(i, items[i])).show();
+              }
+
+              void showSection(int sec, String title) {
                   lookDirty[0] = false;
                   LinearLayout box = new LinearLayout(this);
                   box.setOrientation(LinearLayout.VERTICAL);
-                  int pad = dp(20);
-                  box.setPadding(pad, dp(10), pad, 0);
-
-                  final TextView l1 = new TextView(this);
-                  l1.setText("Размер шрифта: " + Math.round(opts.size));
-                  box.addView(l1);
-                  SeekBar s1 = new SeekBar(this);
-                  s1.setMax(32);
-                  s1.setProgress(Math.round(opts.size) - 10);
-                  s1.setOnSeekBarChangeListener(new SimpleSeek() {
-                      @Override
-                      void on(int p, boolean user) {
-                          if (!user) return;
-                          opts.size = p + 10;
-                          l1.setText("Размер шрифта: " + (p + 10));
-                          prefs.edit().putFloat("o_size", opts.size).apply();
-                          lookDirty[0] = true;
+                  box.setPadding(dp(20), dp(4), dp(20), dp(8));
+                  switch (sec) {
+                      case 0: {
+                          String[] fv = new String[FONT_LIST.length], fn = new String[FONT_LIST.length];
+                          for (int i = 0; i < FONT_LIST.length; i++) {
+                              fv[i] = FONT_LIST[i][0];
+                              fn[i] = FONT_LIST[i][1];
+                          }
+                          box.addView(selectRow("fontFamily", "Шрифт", fv, fn, FONT_LIST[0][0]));
+                          box.addView(rangeRow("fontSize", "Размер шрифта", 10, 60, 1, "px"));
+                          box.addView(selectRow("weight", "Толщина", new String[]{"300", "400", "500", "600", "800"},
+                                  new String[]{"Тонкий", "Обычный", "Средний", "Полужирный", "Жирный"}, "400"));
+                          box.addView(switchRow("bold", "Полужирный", false));
+                          box.addView(switchRow("italic", "Курсив", false));
+                          box.addView(rangeRow("lineHeight", "Межстрочное расстояние", 0.9, 2.6, 0.05, ""));
+                          box.addView(rangeRow("letterSpacing", "Разрядка", -0.05, 0.4, 0.01, "em"));
+                          box.addView(rangeRow("wordSpacing", "Ширина пробела (добавка)", -0.2, 0.8, 0.02, "em"));
+                          box.addView(rangeRow("textOpacity", "Яркость текста", 20, 100, 1, "%"));
+                          box.addView(selectRow("align", "Выравнивание", new String[]{"justify", "left", "right", "center"},
+                                  new String[]{"По ширине", "По левому краю", "По правому краю", "По центру"}, "justify"));
+                          box.addView(switchRow("hyphens", "Переносы слов", true));
+                          box.addView(rangeRow("indent", "Красная строка", 0, 4, 0.1, "em"));
+                          box.addView(rangeRow("para", "Отступ между абзацами", 0, 2, 0.1, "em"));
+                          box.addView(rangeRow("emptyLine", "Высота пустой строки", 0, 3, 0.1, "em"));
+                          break;
                       }
-                  });
-                  box.addView(s1);
-
-                  final TextView l2 = new TextView(this);
-                  l2.setText("Межстрочный интервал: " + String.format(Locale.US, "%.2f", opts.lh));
-                  l2.setPadding(0, dp(12), 0, 0);
-                  box.addView(l2);
-                  SeekBar s2 = new SeekBar(this);
-                  s2.setMax(14);
-                  s2.setProgress(Math.round((opts.lh - 1.0f) * 10));
-                  s2.setOnSeekBarChangeListener(new SimpleSeek() {
-                      @Override
-                      void on(int p, boolean user) {
-                          if (!user) return;
-                          opts.lh = 1.0f + p / 10f;
-                          l2.setText("Межстрочный интервал: " + String.format(Locale.US, "%.2f", opts.lh));
-                          prefs.edit().putFloat("o_lh", opts.lh).apply();
-                          lookDirty[0] = true;
+                      case 1: {
+                          box.addView(selectRow("animation", "Анимация листания", new String[]{"flip", "flip1", "slide", "fade", "none"},
+                                  new String[]{"Сдвиг (изгиб пока не сделан)", "Сдвиг", "Сдвиг", "Появление", "Без анимации"}, "flip"));
+                          box.addView(selectRow("columns", "Колонок на странице", new String[]{"auto", "1", "2", "3"},
+                                  new String[]{"Автоматически", "1", "2", "3"}, "auto"));
+                          box.addView(rangeRow("colGap", "Расстояние между колонками", 10, 120, 1, "px"));
+                          box.addView(head("Поля"));
+                          box.addView(rangeRow("marginTop", "Сверху", 0, 120, 1, "px"));
+                          box.addView(rangeRow("marginBottom", "Снизу", 0, 120, 1, "px"));
+                          box.addView(rangeRow("marginLeft", "Слева", 0, 160, 1, "px"));
+                          box.addView(rangeRow("marginRight", "Справа", 0, 160, 1, "px"));
+                          box.addView(switchRow("sectionNewPage", "Разделы внутри главы с новой страницы", false));
+                          break;
                       }
-                  });
-                  box.addView(s2);
-
-                  TextView l3 = new TextView(this);
-                  l3.setText("Тема");
-                  l3.setPadding(0, dp(12), 0, dp(4));
-                  box.addView(l3);
-                  LinearLayout th = new LinearLayout(this);
-                  final int[][] themes = {{0xFFFBF8F1, 0xFF1F1D1A}, {0xFFF1E4C8, 0xFF3B2F1E}, {0xFF2B2B33, 0xFFD6D6DC}, {0xFF000000, 0xFFB8B8B8}};
-                  final String[] names = {"Светлая", "Сепия", "Тёмная", "Чёрная"};
-                  for (int i = 0; i < themes.length; i++) {
-                      final int[] t = themes[i];
-                      TextView b = new TextView(this);
-                      b.setText(names[i]);
-                      b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-                      b.setGravity(Gravity.CENTER);
-                      b.setTextColor(t[1]);
-                      b.setBackgroundColor(t[0]);
-                      b.setPadding(0, dp(12), 0, dp(12));
-                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
-                      lp.setMargins(dp(3), 0, dp(3), 0);
-                      b.setLayoutParams(lp);
-                      b.setOnClickListener(v -> {
-                          applyTheme(t[0], t[1]);
-                          lookDirty[0] = true;
-                      });
-                      th.addView(b);
+                      case 2: {
+                          box.addView(head("Готовые темы"));
+                          final String[][] th = {{"Бумага", "#1f1d1a", "#fbf8f1"}, {"Белая", "#111111", "#ffffff"}, {"Сепия", "#3b2f1e", "#f4ecd8"},
+                              {"Тёплая", "#3a2a1a", "#f1dfbd"}, {"Мята", "#1e2d28", "#dcebe3"}, {"Серая", "#1c1c1c", "#d9d9d9"},
+                              {"Тёмная", "#cfcfcf", "#1c1c1e"}, {"Графит", "#c9ccd1", "#2b2f36"}, {"Синяя ночь", "#c8d3ea", "#141b2d"},
+                              {"Мох", "#d4dcc8", "#1f2a22"}, {"Кофе", "#e8d9c4", "#2d211a"}, {"Ночь", "#9a9a9a", "#000000"}};
+                          LinearLayout tr = null;
+                          for (int i = 0; i < th.length; i++) {
+                              if (i % 4 == 0) {
+                                  tr = new LinearLayout(this);
+                                  box.addView(tr);
+                              }
+                              final String[] t = th[i];
+                              TextView b = new TextView(this);
+                              b.setText(t[0]);
+                              b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+                              b.setGravity(Gravity.CENTER);
+                              b.setTextColor(Color.parseColor(t[1]));
+                              b.setBackgroundColor(Color.parseColor(t[2]));
+                              b.setPadding(0, dp(12), 0, dp(12));
+                              LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+                              lp.setMargins(dp(2), dp(2), dp(2), dp(2));
+                              b.setLayoutParams(lp);
+                              b.setOnClickListener(v -> {
+                                  setCfg("colorText", t[1]);
+                                  setCfg("colorBg", t[2]);
+                                  Toast.makeText(this, "Тема: " + t[0], Toast.LENGTH_SHORT).show();
+                              });
+                              tr.addView(b);
+                          }
+                          box.addView(colorRow("colorText", "Текст", false));
+                          box.addView(colorRow("colorBg", "Фон", false));
+                          box.addView(colorRow("colorLink", "Ссылки и сноски", false));
+                          box.addView(colorRow("colorHeading", "Заголовки", true));
+                          box.addView(colorRow("colorStatus", "Строка состояния", true));
+                          box.addView(rangeRow("brightness", "Яркость экрана (0 — системная)", 0, 100, 1, "%"));
+                          break;
+                      }
+                      case 3: {
+                          int n = Math.max(1, Math.min(profilesJson.length(), 6));
+                          String[] pv = new String[n], pn = new String[n];
+                          for (int i = 0; i < n; i++) {
+                              pv[i] = String.valueOf(i);
+                              JSONObject po = profilesJson.optJSONObject(i);
+                              pn[i] = po != null ? po.optString("name", "Профиль " + (i + 1)) : "Профиль " + (i + 1);
+                          }
+                          box.addView(selectRow("profile", "Активный профиль", pv, pn, "0"));
+                          TextView note = new TextView(this);
+                          note.setText("Профиль хранит шрифт, цвета, поля и яркость. Правки, сделанные здесь, попадают в выбранный профиль.");
+                          note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                          note.setPadding(0, dp(10), 0, 0);
+                          box.addView(note);
+                          break;
+                      }
+                      case 4: {
+                          box.addView(switchRow("status", "Показывать строку состояния", true));
+                          box.addView(selectRow("stPos", "Положение", new String[]{"bottom", "top"}, new String[]{"Внизу", "Вверху"}, "bottom"));
+                          box.addView(rangeRow("stSize", "Размер текста", 9, 22, 1, "px"));
+                          box.addView(switchRow("stTitle", "Название главы", true));
+                          box.addView(switchRow("stPage", "Номер страницы", true));
+                          box.addView(switchRow("stPct", "Проценты", true));
+                          box.addView(switchRow("stClock", "Время", true));
+                          box.addView(switchRow("stBattery", "Заряд батареи", true));
+                          box.addView(switchRow("stLine", "Линия прочитанного", false));
+                          break;
+                      }
+                      case 5: {
+                          box.addView(head("Короткие тапы (сетка 3×3)"));
+                          box.addView(gridRow("taps", "Тап"));
+                          box.addView(rangeRow("zoneSize", "Ширина крайних зон", 15, 45, 1, "%"));
+                          box.addView(actRow("statusTap", "Тап по строке состояния", "zone", true));
+                          box.addView(head("Долгие тапы (сетка 3×3)"));
+                          box.addView(gridRow("longs", "Долгий тап"));
+                          box.addView(head("Свайпы одним пальцем"));
+                          box.addView(actRow("swipeL", "Справа налево", "next", false));
+                          box.addView(actRow("swipeR", "Слева направо", "prev", false));
+                          box.addView(actRow("swipeU", "Снизу вверх", "none", false));
+                          box.addView(actRow("swipeD", "Сверху вниз", "none", false));
+                          box.addView(head("Вертикальный свайп вдоль кромки"));
+                          String[] ev = {"none", "brightness", "font"}, en = {"Ничего", "Яркость", "Размер шрифта"};
+                          box.addView(selectRow("edgeL", "Левая кромка", ev, en, "brightness"));
+                          box.addView(selectRow("edgeR", "Правая кромка", ev, en, "none"));
+                          box.addView(head("Жесты двумя пальцами"));
+                          box.addView(actRow("two2L", "Справа налево", "none", false));
+                          box.addView(actRow("two2R", "Слева направо", "none", false));
+                          box.addView(actRow("two2U", "Снизу вверх", "none", false));
+                          box.addView(actRow("two2D", "Сверху вниз", "none", false));
+                          box.addView(selectRow("pinch", "Щипок (масштаб)", new String[]{"font", "none"}, new String[]{"Меняет размер шрифта", "Ничего"}, "font"));
+                          break;
+                      }
+                      default: {
+                          box.addView(switchRow("keepAwake", "Не гасить экран при чтении", false));
+                          TextView note = new TextView(this);
+                          note.setText("Нативный экран всегда в полном экране и в постраничном режиме. Тема, снег и стекло интерфейса применяются только в библиотеке.");
+                          note.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+                          note.setPadding(0, dp(10), 0, 0);
+                          box.addView(note);
+                          break;
+                      }
                   }
-                  box.addView(th);
-
-                  TextView l4 = new TextView(this);
-                  l4.setText("Яркость (слева — системная)");
-                  l4.setPadding(0, dp(12), 0, 0);
-                  box.addView(l4);
-                  SeekBar s4 = new SeekBar(this);
-                  s4.setMax(100);
-                  s4.setProgress(brightness < 0 ? 0 : Math.max(1, Math.round(brightness * 100)));
-                  s4.setOnSeekBarChangeListener(new SimpleSeek() {
-                      @Override
-                      void on(int p, boolean user) {
-                          if (!user) return;
-                          brightness = p == 0 ? -1f : Math.max(0.02f, p / 100f);
-                          applyBrightness();
-                          prefs.edit().putFloat("o_bright", brightness).apply();
+                  ScrollView sv = new ScrollView(this);
+                  sv.addView(box);
+                  AlertDialog d = dlg().setTitle(title).setView(sv).setPositiveButton("Готово", null).create();
+                  d.setOnDismissListener(dd -> {
+                      if (lookDirty[0]) {
+                          applyCfg();
+                          view.repaginate();
                       }
                   });
-                  box.addView(s4);
-
-                  dlg().setTitle("Вид").setView(box).setPositiveButton("Готово", null).setOnDismissListener(dd -> {
-                      if (lookDirty[0]) view.repaginate();
-                  }).show();
+                  d.show();
               }
 
               abstract static class SimpleSeek implements SeekBar.OnSeekBarChangeListener {
@@ -1800,19 +2391,21 @@ jobs:
                   final Paint shadow = new Paint();
                   final TextPaint foot = new TextPaint(Paint.ANTI_ALIAS_FLAG);
                   final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                  final int footH;
                   final java.util.LinkedHashMap<String, Bitmap> imgCache = new java.util.LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
                       @Override
                       protected boolean removeEldestEntry(java.util.Map.Entry<String, Bitmap> eldest) {
                           return size() > 8;
                       }
                   };
+                  final Paint fadePaint = new Paint();
                   final Paint hlPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
                   final Path hlPath = new Path();
                   final Rect imgRect = new Rect();
                   ScaleGestureDetector sgd;
                   float pinch = 1f;
-                  boolean scaling = false, longFired = false;
+                  boolean scaling = false, longFired = false, multi = false, twoDone = false, edgeActive = false;
+                  int axis = 0, edgeSide = 0;
+                  float twoX, twoY, lastY;
                   Runnable longRun;
 
                   // анимация: dir=+1 вперёд (текущая уезжает влево), dir=-1 назад (предыдущая выезжает слева)
@@ -1825,7 +2418,6 @@ jobs:
 
                   PageView(Context c) {
                       super(c);
-                      footH = dp(22);
                       sgd = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
                           @Override
                           public boolean onScaleBegin(ScaleGestureDetector d) {
@@ -1846,11 +2438,11 @@ jobs:
 
                           @Override
                           public void onScaleEnd(ScaleGestureDetector d) {
-                              float ns = Math.max(10f, Math.min(42f, Math.round(opts.size * pinch)));
-                              if (Math.abs(ns - opts.size) >= 1f) {
-                                  opts.size = ns;
-                                  prefs.edit().putFloat("o_size", ns).apply();
-                                  Toast.makeText(NativeReaderActivity.this, "Шрифт: " + Math.round(ns), Toast.LENGTH_SHORT).show();
+                              int ns = Math.max(10, Math.min(60, Math.round(opts.size * pinch)));
+                              if (ns != cfg.i("fontSize", 20)) {
+                                  cfg.set("fontSize", ns);
+                                  applyCfg();
+                                  Toast.makeText(NativeReaderActivity.this, "Шрифт: " + ns, Toast.LENGTH_SHORT).show();
                                   repaginate();
                               }
                           }
@@ -1882,13 +2474,16 @@ jobs:
                   void repaginate() {
                       final int w = getWidth(), h = getHeight();
                       if (w <= 0 || h <= 0 || book == null) return;
-                      int top = dp(opts.mt), bottom = dp(opts.mb) + footH;
+                      int top = dp(opts.mt), bottom = dp(opts.mb);
                       if (Build.VERSION.SDK_INT >= 28 && getRootWindowInsets() != null && getRootWindowInsets().getDisplayCutout() != null) {
                           top += getRootWindowInsets().getDisplayCutout().getSafeInsetTop();
                       }
+                      if (cfg.b("status", true)) {
+                          if ("top".equals(cfg.str("stPos", "bottom"))) top += bandH();
+                          else bottom += bandH();
+                      }
                       topInset = top;
                       final int fTop = top, fBottom = bottom;
-                      foot.setColor((opts.fg & 0x00ffffff) | 0x99000000);
                       setBackgroundColor(opts.bg);
                       final int myGen = ++gen;
                       genRef[0] = myGen;
@@ -1934,6 +2529,73 @@ jobs:
                   }
 
 
+                  int bandH() {
+                      return dp((float) cfg.d("stSize", 12)) + dp(10);
+                  }
+
+                  String chapterName(int idx) {
+                      Page pg = pages.get(idx);
+                      String name = book.title;
+                      for (Object[] t : book.toc) {
+                          if ((Integer) t[1] <= pg.block) name = (String) t[0];
+                          else break;
+                      }
+                      return name;
+                  }
+
+                  void drawStatus(Canvas cv, int idx, int w, int h) {
+                      boolean top = "top".equals(cfg.str("stPos", "bottom"));
+                      foot.setTextSize(dp((float) cfg.d("stSize", 12)));
+                      String sc = cfg.str("colorStatus", "");
+                      foot.setColor(sc.isEmpty() ? ((opts.fg & 0x00ffffff) | 0x99000000) : color(sc, opts.fg));
+                      float base = top ? topInset - dp(6) : h - dp(opts.mb) - dp(5);
+                      float left = opts.ml * opts.density, right = w - opts.mr * opts.density;
+                      StringBuilder sb = new StringBuilder();
+                      int n = pages.size();
+                      if (cfg.b("stPage", true)) sb.append(idx + 1).append(" / ").append(n);
+                      if (cfg.b("stPct", true)) sb.append(sb.length() > 0 ? "  " : "").append(n > 1 ? Math.round(100f * idx / (n - 1)) : 0).append('%');
+                      if (cfg.b("stClock", true)) sb.append(sb.length() > 0 ? "  " : "").append(new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(new java.util.Date()));
+                      if (cfg.b("stBattery", true)) {
+                          try {
+                              BatteryManager bm2 = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+                              int lv = bm2 == null ? -1 : bm2.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                              if (lv > 0) sb.append(sb.length() > 0 ? "  " : "").append("🔋").append(lv).append('%');
+                          } catch (Throwable ignore) {
+                          }
+                      }
+                      String rs = sb.toString();
+                      foot.setTextAlign(Paint.Align.RIGHT);
+                      cv.drawText(rs, right, base, foot);
+                      float rw = foot.measureText(rs);
+                      foot.setTextAlign(Paint.Align.LEFT);
+                      if (cfg.b("stTitle", true)) {
+                          float avail = right - left - rw - dp(12);
+                          if (avail > dp(40)) {
+                              CharSequence tt = TextUtils.ellipsize(chapterName(idx), foot, avail, TextUtils.TruncateAt.END);
+                              cv.drawText(tt, 0, tt.length(), left, base, foot);
+                          }
+                      }
+                      if (cfg.b("stLine", false) && n > 1) {
+                          Paint lp2 = new Paint();
+                          lp2.setColor(opts.link);
+                          float ly2 = top ? dp(1) : h - dp(2);
+                          cv.drawRect(0, ly2 - dp(1), w * (float) idx / (n - 1), ly2 + dp(1), lp2);
+                      }
+                  }
+
+                  boolean statusHit(float y) {
+                      if (!cfg.b("status", true)) return false;
+                      if ("top".equals(cfg.str("stPos", "bottom"))) return y < topInset;
+                      return y > getHeight() - dp(opts.mb) - bandH() - dp(2);
+                  }
+
+                  int zoneIndex(float x, float y) {
+                      float zs = (float) cfg.d("zoneSize", 33) / 100f;
+                      int c = x < getWidth() * zs ? 0 : (x > getWidth() * (1 - zs) ? 2 : 1);
+                      int r = y < getHeight() / 3f ? 0 : (y < getHeight() * 2f / 3f ? 1 : 2);
+                      return r * 3 + c;
+                  }
+
                   Bitmap imageOf(String id, int dw) {
                       String k = id + ":" + dw;
                       Bitmap b = imgCache.get(k);
@@ -1962,11 +2624,13 @@ jobs:
                           if (s.lay == null) continue;
                           float top = topInset + s.y;
                           if (y < top || y > top + s.h) continue;
+                          float sx = opts.ml * opts.density + s.x;
+                          if (x < sx - dp(8) || x > sx + s.cw + dp(8)) continue;
                           int lt = s.lay.getLineTop(s.from);
                           int line = s.lay.getLineForVertical(Math.round(y - top) + lt);
                           if (line < s.from) line = s.from;
                           if (line >= s.to) line = s.to - 1;
-                          int off = s.lay.getOffsetForHorizontal(line, x - opts.ml * opts.density);
+                          int off = s.lay.getOffsetForHorizontal(line, x - sx);
                           return new int[]{s.block, off};
                       }
                       return null;
@@ -2053,8 +2717,7 @@ jobs:
                           if (s.lay == null) {
                               Bitmap ib = imageOf(s.img, s.iw);
                               if (ib != null) {
-                                  float tw0 = w - (opts.ml + opts.mr) * opts.density;
-                                  int x0 = Math.round(left + (tw0 - s.iw) / 2f);
+                                  int x0 = Math.round(left + s.x + (s.cw - s.iw) / 2f);
                                   int y0 = topInset + s.y;
                                   imgRect.set(x0, y0, x0 + s.iw, y0 + s.h);
                                   cv.drawBitmap(ib, null, imgRect, bmp);
@@ -2063,7 +2726,7 @@ jobs:
                           }
                           cv.save();
                           int lt = s.lay.getLineTop(s.from);
-                          cv.translate(left, topInset + s.y - lt);
+                          cv.translate(left + s.x, topInset + s.y - lt);
                           cv.clipRect(0, lt, w, lt + s.h);
                           int segA = s.lay.getLineStart(s.from), segB = s.lay.getLineEnd(s.to - 1);
                           for (Hl hl : hls) {
@@ -2094,13 +2757,7 @@ jobs:
                               break;
                           }
                       }
-                      String f = (idx + 1) + " / " + pages.size();
-                      foot.setTextAlign(Paint.Align.RIGHT);
-                      cv.drawText(f, w - opts.mr * opts.density, h - dp(opts.mb) * 0.6f - dp(2), foot);
-                      foot.setTextAlign(Paint.Align.LEFT);
-                      String t = book.title;
-                      if (t.length() > 40) t = t.substring(0, 40) + "…";
-                      cv.drawText(t, opts.ml * opts.density, h - dp(opts.mb) * 0.6f - dp(2), foot);
+                      if (cfg.b("status", true)) drawStatus(cv, idx, w, h);
                       return bm;
                   }
 
@@ -2139,6 +2796,19 @@ jobs:
                           if (bCur != null) cv.drawBitmap(bCur, 0, 0, null);
                           return;
                       }
+                      if (cfg.str("animation", "flip").equals("fade")) {
+                          Bitmap under = dir > 0 ? bNext : bPrev;
+                          if (dir > 0) {
+                              if (under != null) cv.drawBitmap(under, 0, 0, null);
+                              fadePaint.setAlpha(Math.round(255 * (1f - prog)));
+                              if (bCur != null) cv.drawBitmap(bCur, 0, 0, fadePaint);
+                          } else {
+                              if (bCur != null) cv.drawBitmap(bCur, 0, 0, null);
+                              fadePaint.setAlpha(Math.round(255 * prog));
+                              if (under != null) cv.drawBitmap(under, 0, 0, fadePaint);
+                          }
+                          return;
+                      }
                       if (dir > 0) {
                           if (bNext != null) cv.drawBitmap(bNext, 0, 0, null);
                           float x = -w * prog;
@@ -2162,6 +2832,7 @@ jobs:
                       if (pages.isEmpty()) return;
                       idx = Math.max(0, Math.min(pages.size() - 1, idx));
                       if (idx == cur) return;
+                      if (animate && cfg.str("animation", "flip").equals("none")) animate = false;
                       if (animate && idx == cur + 1) {
                           startAnim(1, 0f, true);
                           return;
@@ -2223,31 +2894,90 @@ jobs:
                       anim.start();
                   }
 
+                  boolean pinchOn() {
+                      return "font".equals(cfg.str("pinch", "font"));
+                  }
+
+                  String zoneAction(float x, float y) {
+                      return cfg.at("taps", zoneIndex(x, y), "none");
+                  }
+
+                  void edgeMove(float y) {
+                      String a = cfg.str(edgeSide == 1 ? "edgeL" : "edgeR", "none");
+                      float dy = y - lastY;
+                      lastY = y;
+                      if (a.equals("brightness")) changeBrightness(-dy / getHeight());
+                  }
+
                   @Override
                   public boolean onTouchEvent(MotionEvent e) {
                       if (pages.isEmpty()) return true;
-                      int w = getWidth();
-                      sgd.onTouchEvent(e);
+                      final int w = getWidth(), hgt = getHeight();
+                      int act = e.getActionMasked();
+                      if (act == MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() == 2) {
+                          multi = true;
+                          twoDone = false;
+                          if (longRun != null) removeCallbacks(longRun);
+                          if (dragging) {
+                              dragging = false;
+                              dir = 0;
+                              invalidate();
+                          }
+                          twoX = (e.getX(0) + e.getX(1)) / 2f;
+                          twoY = (e.getY(0) + e.getY(1)) / 2f;
+                      }
+                      if (pinchOn()) sgd.onTouchEvent(e);
                       if (scaling) {
-                          if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) scaling = false;
+                          if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                              scaling = false;
+                              multi = false;
+                          }
                           return true;
                       }
-                      switch (e.getActionMasked()) {
-                          case MotionEvent.ACTION_DOWN:
+                      if (multi) {
+                          if (act == MotionEvent.ACTION_POINTER_UP && !twoDone && e.getPointerCount() >= 2) {
+                              twoDone = true;
+                              float cx = (e.getX(0) + e.getX(1)) / 2f, cy = (e.getY(0) + e.getY(1)) / 2f;
+                              float dx = cx - twoX, dy = cy - twoY;
+                              String a = null;
+                              if (Math.abs(dx) > w / 6f && Math.abs(dx) > Math.abs(dy)) a = dx < 0 ? cfg.str("two2L", "none") : cfg.str("two2R", "none");
+                              else if (Math.abs(dy) > hgt / 8f && Math.abs(dy) > Math.abs(dx)) a = dy < 0 ? cfg.str("two2U", "none") : cfg.str("two2D", "none");
+                              if (a != null) doAction(a);
+                          }
+                          if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) multi = false;
+                          return true;
+                      }
+                      switch (act) {
+                          case MotionEvent.ACTION_DOWN: {
                               if (anim != null && anim.isRunning()) anim.end();
                               downX = e.getX();
                               downY = e.getY();
+                              lastY = downY;
                               dragging = false;
                               longFired = false;
+                              axis = 0;
+                              edgeActive = false;
+                              edgeSide = 0;
+                              float ez = w * 0.07f;
+                              if (downX < ez && !"none".equals(cfg.str("edgeL", "brightness"))) edgeSide = 1;
+                              else if (downX > w - ez && !"none".equals(cfg.str("edgeR", "none"))) edgeSide = 2;
                               if (longRun != null) removeCallbacks(longRun);
                               final float lx = downX, ly = downY;
+                              final int zi = zoneIndex(downX, downY);
                               longRun = () -> {
-                                  if (dragging) return;
-                                  int[] h = hit(lx, ly);
-                                  if (h != null) {
+                                  if (dragging || axis != 0 || barsOn) return;
+                                  String la = cfg.at("longs", zi, "none");
+                                  if (la.equals("none") || la.equals("highlight")) {
+                                      int[] hh = hit(lx, ly);
+                                      if (hh != null) {
+                                          longFired = true;
+                                          performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                                          showSelect(hh[0], hh[1]);
+                                      }
+                                  } else {
                                       longFired = true;
                                       performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                                      showSelect(h[0], h[1]);
+                                      doAction(la);
                                   }
                               };
                               postDelayed(longRun, 450);
@@ -2255,23 +2985,34 @@ jobs:
                               vt = VelocityTracker.obtain();
                               vt.addMovement(e);
                               return true;
+                          }
                           case MotionEvent.ACTION_MOVE: {
                               vt.addMovement(e);
-                              float dx = e.getX() - downX;
-                              if (longRun != null && (Math.abs(dx) > slop || Math.abs(e.getY() - downY) > slop)) removeCallbacks(longRun);
-                              if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(e.getY() - downY)) {
-                                  dragging = true;
-                                  dir = dx < 0 ? 1 : -1;
-                                  if (iCur != cur) cache();
-                                  if ((dir > 0 && cur + 1 >= pages.size()) || (dir < 0 && cur == 0)) {
-                                      dragging = false;
-                                      dir = 0;
+                              float dx = e.getX() - downX, dy = e.getY() - downY;
+                              if (axis == 0 && (Math.abs(dx) > slop || Math.abs(dy) > slop)) {
+                                  if (longRun != null) removeCallbacks(longRun);
+                                  axis = Math.abs(dx) > Math.abs(dy) ? 1 : 2;
+                                  if (axis == 2 && edgeSide != 0) edgeActive = true;
+                                  if (axis == 1) {
+                                      String sa = dx < 0 ? cfg.str("swipeL", "next") : cfg.str("swipeR", "prev");
+                                      int dd = sa.equals("next") ? 1 : (sa.equals("prev") ? -1 : 0);
+                                      boolean natural = (dx < 0 && dd == 1) || (dx > 0 && dd == -1);
+                                      if (natural && !cfg.str("animation", "flip").equals("none")) {
+                                          dir = dd;
+                                          if (iCur != cur) cache();
+                                          if ((dir > 0 && cur + 1 >= pages.size()) || (dir < 0 && cur == 0)) {
+                                              dir = 0;
+                                          } else {
+                                              dragging = true;
+                                          }
+                                      }
                                   }
                               }
                               if (dragging) {
                                   prog = Math.max(0f, Math.min(1f, Math.abs(dx) / w));
                                   invalidate();
                               }
+                              if (edgeActive) edgeMove(e.getY());
                               return true;
                           }
                           case MotionEvent.ACTION_UP:
@@ -2280,27 +3021,44 @@ jobs:
                               vt.addMovement(e);
                               vt.computeCurrentVelocity(1000);
                               float vx = vt.getXVelocity();
-                              if (dragging && e.getActionMasked() == MotionEvent.ACTION_UP) {
-                                  boolean fling = (dir > 0 && vx < -900) || (dir < 0 && vx > 900);
-                                  boolean complete = fling || prog > 0.3f;
-                                  startAnim(dir, prog, complete);
-                              } else if (dragging) {
-                                  startAnim(dir, prog, false);
-                              } else if (e.getActionMasked() == MotionEvent.ACTION_UP && !longFired) {
-                                  float x = e.getX();
-                                  if (barsOn) toggleBars();
-                                  else if (tapSpecial(x, e.getY())) {
-                                      // сноска или выделение
+                              float dx = e.getX() - downX, dy = e.getY() - downY;
+                              boolean up = act == MotionEvent.ACTION_UP;
+                              if (edgeActive) {
+                                  if (up && cfg.str(edgeSide == 1 ? "edgeL" : "edgeR", "none").equals("font")) {
+                                      int steps = Math.round(-dy / (hgt / 12f));
+                                      if (steps != 0) changeFont(steps);
                                   }
-                                  else if (x < w / 3f) goTo(cur - 1, true);
-                                  else if (x > w * 2f / 3f) goTo(cur + 1, true);
-                                  else toggleBars();
+                                  edgeActive = false;
+                              } else if (dragging) {
+                                  if (up) {
+                                      boolean fling = (dir > 0 && vx < -900) || (dir < 0 && vx > 900);
+                                      startAnim(dir, prog, fling || prog > 0.3f);
+                                  } else {
+                                      startAnim(dir, prog, false);
+                                  }
+                              } else if (up && longFired) {
+                                  // долгое нажатие уже обработано
+                              } else if (up && axis == 1 && Math.abs(dx) > w / 8f) {
+                                  doAction(dx < 0 ? cfg.str("swipeL", "next") : cfg.str("swipeR", "prev"));
+                              } else if (up && axis == 2 && Math.abs(dy) > hgt / 8f) {
+                                  doAction(dy < 0 ? cfg.str("swipeU", "none") : cfg.str("swipeD", "none"));
+                              } else if (up && axis == 0) {
+                                  float x = e.getX(), y = e.getY();
+                                  if (barsOn) toggleBars();
+                                  else if (statusHit(y)) {
+                                      String sa = cfg.str("statusTap", "zone");
+                                      doAction(sa.equals("zone") ? zoneAction(x, y) : sa);
+                                  } else if (tapSpecial(x, y)) {
+                                      // сноска или выделение
+                                  } else doAction(zoneAction(x, y));
                               }
                               dragging = false;
+                              axis = 0;
                               return true;
                           }
+                          default:
+                              return true;
                       }
-                      return true;
                   }
               }
           }
