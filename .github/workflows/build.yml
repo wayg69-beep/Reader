@@ -494,6 +494,13 @@ jobs:
           package com.alreader.webreader;
 
           import android.app.Activity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.graphics.BitmapFactory;
+          import android.graphics.Rect;
+          import android.text.style.ForegroundColorSpan;
+          import android.util.Base64;
+          import android.view.ScaleGestureDetector;
           import android.app.AlertDialog;
           import android.app.Dialog;
           import android.view.KeyEvent;
@@ -554,17 +561,29 @@ jobs:
           public class NativeReaderActivity extends Activity {
 
               // ------------------------------------------------------------------ модель книги
-              static final int T_PARA = 0, T_TITLE = 1, T_SUB = 2, T_EMPTY = 3;
+              static final int T_PARA = 0, T_TITLE = 1, T_SUB = 2, T_EMPTY = 3, T_IMAGE = 4;
 
               static final class Blk {
                   int type;
                   SpannableStringBuilder text;
+                  String img;
+              }
+
+              /** Метка ссылки на сноску внутри текста. */
+              static final class NoteRef {
+                  final String id;
+
+                  NoteRef(String id) {
+                      this.id = id;
+                  }
               }
 
               static final class Book {
                   String title = "", author = "", lang = "ru";
                   final List<Blk> blocks = new ArrayList<>();
                   final List<Object[]> toc = new ArrayList<>(); // {название, номер блока, уровень}
+                  final java.util.Map<String, byte[]> images = new java.util.HashMap<>();
+                  final java.util.Map<String, String> notes = new java.util.HashMap<>();
               }
 
               // ------------------------------------------------------------------ разбор FB2
@@ -607,6 +626,13 @@ jobs:
                   SpannableStringBuilder cur = null;
                   int curType = T_PARA;
                   List<int[]> styleStack = new ArrayList<>();
+                  boolean inNotes = false;
+                  int notesDepth = 0, noteTitle = 0;
+                  String noteId = null;
+                  StringBuilder noteBuf = new StringBuilder();
+                  long imgTotal = 0;
+                  String linkHref = null;
+                  int linkStart = 0;
                   int secDepth = 0, tocFirst = 0;
                   boolean tocPending = false;
                   StringBuilder tocText = new StringBuilder();
@@ -619,11 +645,35 @@ jobs:
                           String n = xp.getName();
                           if (skipUntil >= 0) {
                               // внутри пропускаемого блока
-                          } else if (n.equals("binary") || n.equals("stylesheet")) {
+                          } else if (inNotes) {
+                              if (n.equals("section")) {
+                                  noteId = xp.getAttributeValue(null, "id");
+                                  noteBuf.setLength(0);
+                              } else if (n.equals("title")) {
+                                  noteTitle++;
+                              } else if (n.equals("p") && noteBuf.length() > 0) {
+                                  noteBuf.append('\n');
+                              }
+                          } else if (n.equals("stylesheet")) {
                               skipUntil = depth;
+                          } else if (n.equals("binary")) {
+                              String bid = xp.getAttributeValue(null, "id");
+                              String b64 = xp.nextText();
+                              depth--; // nextText прочитал и закрывающий тег
+                              if (bid != null && b64 != null && b64.length() < 14000000 && imgTotal < 80000000L) {
+                                  try {
+                                      byte[] bytes = Base64.decode(b64, Base64.DEFAULT);
+                                      book.images.put(bid, bytes);
+                                      imgTotal += bytes.length;
+                                  } catch (Exception ignoreBin) {
+                                  }
+                              }
                           } else if (n.equals("body")) {
                               String nm = xp.getAttributeValue(null, "name");
-                              if (nm != null && nm.equals("notes")) skipUntil = depth;
+                              if (nm != null && nm.equals("notes")) {
+                                  inNotes = true;
+                                  notesDepth = depth;
+                              }
                           } else if (n.equals("description")) {
                               inDesc = true;
                           } else if (inDesc) {
@@ -652,6 +702,25 @@ jobs:
                               b.type = T_EMPTY;
                               b.text = new SpannableStringBuilder("\u00a0");
                               book.blocks.add(b);
+                          } else if (n.equals("image") && !inBlock) {
+                              String href = null;
+                              for (int ai = 0; ai < xp.getAttributeCount(); ai++) {
+                                  if (xp.getAttributeName(ai).endsWith("href")) href = xp.getAttributeValue(ai);
+                              }
+                              if (href != null) {
+                                  if (href.startsWith("#")) href = href.substring(1);
+                                  Blk ib = new Blk();
+                                  ib.type = T_IMAGE;
+                                  ib.img = href;
+                                  ib.text = new SpannableStringBuilder("\uFFFC");
+                                  book.blocks.add(ib);
+                              }
+                          } else if (inBlock && n.equals("a")) {
+                              linkHref = null;
+                              for (int ai = 0; ai < xp.getAttributeCount(); ai++) {
+                                  if (xp.getAttributeName(ai).endsWith("href")) linkHref = xp.getAttributeValue(ai);
+                              }
+                              linkStart = cur.length();
                           } else if (inBlock && (n.equals("strong") || n.equals("emphasis"))) {
                               styleStack.add(new int[]{cur.length(), n.equals("strong") ? Typeface.BOLD : Typeface.ITALIC});
                           }
@@ -659,6 +728,8 @@ jobs:
                           String t = xp.getText();
                           if (skipUntil >= 0 || t == null) {
                               // пропуск
+                          } else if (inNotes) {
+                              if (noteId != null && noteTitle == 0) noteBuf.append(t.replaceAll("[\\s\\u00a0]+", " "));
                           } else if (inDesc) {
                               String s = t.trim();
                               if (descTag.equals("title")) book.title += s;
@@ -676,6 +747,13 @@ jobs:
                           String n = xp.getName();
                           if (skipUntil >= 0) {
                               if (depth == skipUntil) skipUntil = -1;
+                          } else if (inNotes) {
+                              if (n.equals("title") && noteTitle > 0) noteTitle--;
+                              else if (n.equals("section") && noteId != null) {
+                                  String nt = noteBuf.toString().trim();
+                                  if (!nt.isEmpty()) book.notes.put(noteId, nt);
+                                  noteId = null;
+                              } else if (n.equals("body") && depth == notesDepth) inNotes = false;
                           } else if (n.equals("description")) {
                               inDesc = false;
                           } else if (inDesc) {
@@ -709,6 +787,12 @@ jobs:
                                   if (curType == T_TITLE && tocPending) tocText.append(tocText.length() > 0 ? " " : "").append(cur);
                               }
                               cur = null;
+                          } else if (inBlock && n.equals("a")) {
+                              if (linkHref != null && linkHref.startsWith("#") && cur.length() > linkStart) {
+                                  cur.setSpan(new NoteRef(linkHref.substring(1)), linkStart, cur.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                                  cur.setSpan(new ForegroundColorSpan(0xFF3B7BD9), linkStart, cur.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                              }
+                              linkHref = null;
                           } else if (inBlock && (n.equals("strong") || n.equals("emphasis")) && !styleStack.isEmpty()) {
                               int[] st = styleStack.remove(styleStack.size() - 1);
                               if (cur.length() > st[0]) cur.setSpan(new StyleSpan(st[1]), st[0], cur.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -731,6 +815,9 @@ jobs:
                   int from, to; // строки [from, to)
                   int y;        // верх сегмента на странице
                   int h;
+                  int block;    // номер блока книги
+                  String img;   // если это картинка
+                  int iw;       // ширина картинки на странице
               }
 
               static final class Page {
@@ -785,6 +872,37 @@ jobs:
                   for (int bi = 0; bi < book.blocks.size(); bi++) {
                       if (genRef[0] != gen) return null; // отменено
                       Blk b = book.blocks.get(bi);
+                      if (b.type == T_IMAGE) {
+                          byte[] data = book.images.get(b.img);
+                          if (data == null) continue;
+                          BitmapFactory.Options bo = new BitmapFactory.Options();
+                          bo.inJustDecodeBounds = true;
+                          BitmapFactory.decodeByteArray(data, 0, data.length, bo);
+                          if (bo.outWidth <= 0 || bo.outHeight <= 0) continue;
+                          float sc = Math.min(Math.min((float) tw / bo.outWidth, (float) th / bo.outHeight), 2f);
+                          int dw = Math.max(1, Math.round(bo.outWidth * sc)), dh = Math.max(1, Math.round(bo.outHeight * sc));
+                          if (pageHasText) y += lineH / 2;
+                          if (y + dh > th && pageHasText) {
+                              pages.add(page);
+                              page = new Page();
+                              y = 0;
+                              pageHasText = false;
+                          }
+                          if (!pageHasText) {
+                              page.block = bi;
+                              page.ch = 0;
+                              pageHasText = true;
+                          }
+                          Seg is = new Seg();
+                          is.img = b.img;
+                          is.iw = dw;
+                          is.h = dh;
+                          is.y = y;
+                          is.block = bi;
+                          page.segs.add(is);
+                          y += dh + lineH / 2;
+                          continue;
+                      }
                       int before = 0, after = 0;
                       TextPaint p = body;
                       Layout.Alignment al = Layout.Alignment.ALIGN_NORMAL;
@@ -849,6 +967,7 @@ jobs:
                           }
                           Seg s = new Seg();
                           s.lay = lay;
+                          s.block = bi;
                           s.from = l;
                           s.to = e;
                           s.y = y;
@@ -878,6 +997,13 @@ jobs:
               private SeekBar seek;
               private boolean barsOn = false;
               private final List<int[]> bms = new ArrayList<>();
+
+              static final class Hl {
+                  int b, s, e, color;
+                  String note = "";
+              }
+
+              private final List<Hl> hls = new ArrayList<>();
               private boolean keepAwake = false;
               private float brightness = -1f;
 
@@ -916,6 +1042,7 @@ jobs:
                   brightness = prefs.getFloat("o_bright", -1f);
                   applyBrightness();
                   loadBookmarks();
+                  loadHl();
 
                   WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
                   if (Build.VERSION.SDK_INT >= 28) {
@@ -959,6 +1086,11 @@ jobs:
                   row.addView(barBtn("Поиск", v -> showSearch()));
                   row.addView(barBtn("Вид", v -> showLook()));
                   panel.addView(row);
+                  LinearLayout row2 = new LinearLayout(this);
+                  row2.setOrientation(LinearLayout.HORIZONTAL);
+                  row2.setPadding(0, dp(6), 0, 0);
+                  row2.addView(barBtn("Выделения и заметки", v -> showHlList()));
+                  panel.addView(row2);
                   TextView close = new TextView(this);
                   close.setText("‹ Назад к библиотеке");
                   close.setTextColor(0xFF8CC8FF);
@@ -1006,6 +1138,185 @@ jobs:
                   }).start();
               }
 
+
+
+              // ------------------------------------------------------------------ выделения, заметки, сноски
+              void loadHl() {
+                  hls.clear();
+                  String s = prefs.getString("hl_" + key, "");
+                  for (String line : s.split("\n")) {
+                      String[] f = line.split(",", -1);
+                      if (f.length < 4) continue;
+                      try {
+                          Hl h = new Hl();
+                          h.b = Integer.parseInt(f[0]);
+                          h.s = Integer.parseInt(f[1]);
+                          h.e = Integer.parseInt(f[2]);
+                          h.color = Integer.parseInt(f[3]);
+                          if (f.length > 4 && !f[4].isEmpty()) h.note = java.net.URLDecoder.decode(f[4], "UTF-8");
+                          hls.add(h);
+                      } catch (Exception ignore) {
+                      }
+                  }
+              }
+
+              void saveHl() {
+                  StringBuilder sb = new StringBuilder();
+                  for (Hl h : hls) {
+                      String nt = "";
+                      try {
+                          nt = java.net.URLEncoder.encode(h.note, "UTF-8");
+                      } catch (Exception ignore) {
+                      }
+                      sb.append(h.b).append(',').append(h.s).append(',').append(h.e).append(',').append(h.color).append(',').append(nt).append('\n');
+                  }
+                  prefs.edit().putString("hl_" + key, sb.toString()).apply();
+                  view.dropCache();
+                  view.invalidate();
+              }
+
+              Hl hlAt(int b, int off) {
+                  for (Hl h : hls) if (h.b == b && off >= h.s && off < h.e) return h;
+                  return null;
+              }
+
+              static int[] wordAt(CharSequence t, int off) {
+                  int len = t.length();
+                  if (len == 0) return null;
+                  if (off >= len) off = len - 1;
+                  if (off < 0) off = 0;
+                  if (!Character.isLetterOrDigit(t.charAt(off))) {
+                      if (off > 0 && Character.isLetterOrDigit(t.charAt(off - 1))) off--;
+                      else return null;
+                  }
+                  int a = off, e = off;
+                  while (a > 0 && Character.isLetterOrDigit(t.charAt(a - 1))) a--;
+                  while (e < len && Character.isLetterOrDigit(t.charAt(e))) e++;
+                  return new int[]{a, e};
+              }
+
+              static boolean isEnd(char c) {
+                  return c == '.' || c == '!' || c == '?' || c == '\u2026';
+              }
+
+              static int[] sentenceAt(CharSequence t, int start) {
+                  int len = t.length();
+                  int a = start;
+                  while (a > 0 && !isEnd(t.charAt(a - 1))) a--;
+                  while (a < start && t.charAt(a) == ' ') a++;
+                  int e = start;
+                  while (e < len) {
+                      char c = t.charAt(e);
+                      e++;
+                      if (isEnd(c)) {
+                          while (e < len && (t.charAt(e) == '\u00bb' || t.charAt(e) == '"' || t.charAt(e) == ')' || isEnd(t.charAt(e)))) e++;
+                          break;
+                      }
+                  }
+                  return new int[]{a, e};
+              }
+
+              void copyText(String txt) {
+                  ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                  if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("", txt));
+                  Toast.makeText(this, "Скопировано", Toast.LENGTH_SHORT).show();
+              }
+
+              void showSelect(final int b, int off) {
+                  if (book == null || b < 0 || b >= book.blocks.size()) return;
+                  final CharSequence t = book.blocks.get(b).text;
+                  Hl ex = hlAt(b, off);
+                  if (ex != null) {
+                      showHlMenu(ex);
+                      return;
+                  }
+                  final int[] w = wordAt(t, off);
+                  if (w == null) return;
+                  final String word = t.subSequence(w[0], w[1]).toString();
+                  String[] items = {"Выделить слово", "Выделить предложение", "Выделить абзац", "Копировать слово"};
+                  dlg().setTitle("«" + word + "»").setItems(items, (dd, i) -> {
+                      if (i == 3) {
+                          copyText(word);
+                          return;
+                      }
+                      int[] r = i == 0 ? w : (i == 1 ? sentenceAt(t, w[0]) : new int[]{0, t.length()});
+                      pickColor(b, r[0], r[1]);
+                  }).show();
+              }
+
+              void pickColor(final int b, final int s, final int e) {
+                  final int[] cols = {0x88FFD400, 0x8866CC66, 0x88FF7FB0, 0x8855AAFF};
+                  String[] names = {"Жёлтый", "Зелёный", "Розовый", "Голубой", "Жёлтый и заметка…"};
+                  dlg().setTitle("Цвет выделения").setItems(names, (dd, i) -> {
+                      Hl h = new Hl();
+                      h.b = b;
+                      h.s = s;
+                      h.e = e;
+                      h.color = cols[Math.min(i, 3)];
+                      for (int k = hls.size() - 1; k >= 0; k--) {
+                          Hl o = hls.get(k);
+                          if (o.b == b && o.s < e && o.e > s) hls.remove(k);
+                      }
+                      hls.add(h);
+                      saveHl();
+                      if (i == 4) editNote(h);
+                  }).show();
+              }
+
+              void editNote(final Hl h) {
+                  final EditText et = new EditText(this);
+                  et.setText(h.note);
+                  et.setHint("Заметка");
+                  dlg().setTitle("Заметка").setView(et).setPositiveButton("Сохранить", (dd, w) -> {
+                      h.note = et.getText().toString().trim();
+                      saveHl();
+                  }).setNegativeButton("Отмена", null).show();
+              }
+
+              void showHlMenu(final Hl h) {
+                  final String txt = snippetRange(h);
+                  String[] items = {h.note.isEmpty() ? "Добавить заметку…" : "Заметка: " + h.note, "Копировать", "Снять выделение"};
+                  dlg().setTitle(txt.length() > 60 ? txt.substring(0, 60) + "…" : txt).setItems(items, (dd, i) -> {
+                      if (i == 0) editNote(h);
+                      else if (i == 1) copyText(txt);
+                      else {
+                          hls.remove(h);
+                          saveHl();
+                      }
+                  }).show();
+              }
+
+              String snippetRange(Hl h) {
+                  CharSequence t = book.blocks.get(h.b).text;
+                  int a = Math.max(0, Math.min(h.s, t.length())), e = Math.max(a, Math.min(h.e, t.length()));
+                  return t.subSequence(a, e).toString();
+              }
+
+              void showHlList() {
+                  if (hls.isEmpty()) {
+                      Toast.makeText(this, "Выделений нет. Долгое нажатие на слово выделяет текст", Toast.LENGTH_LONG).show();
+                      return;
+                  }
+                  final List<Hl> list = new ArrayList<>(hls);
+                  java.util.Collections.sort(list, (a, b) -> a.b != b.b ? a.b - b.b : a.s - b.s);
+                  String[] items = new String[list.size()];
+                  for (int i = 0; i < items.length; i++) {
+                      Hl h = list.get(i);
+                      String sn = snippetRange(h);
+                      if (sn.length() > 70) sn = sn.substring(0, 70) + "…";
+                      items[i] = "стр. " + (view.pageOf(h.b, h.s) + 1) + " — " + sn + (h.note.isEmpty() ? "" : "  ✎ " + h.note);
+                  }
+                  dlg().setTitle("Выделения и заметки").setItems(items, (dd, w) -> {
+                      hideBars();
+                      view.jumpTo(list.get(w).b, list.get(w).s);
+                  }).show();
+              }
+
+              void showNoteRef(String id) {
+                  String n = book.notes.get(id);
+                  if (n == null) return;
+                  dlg().setTitle("Сноска").setMessage(n).setPositiveButton("OK", null).show();
+              }
 
               // ------------------------------------------------------------------ панели
               TextView barBtn(String t, View.OnClickListener l) {
@@ -1349,6 +1660,19 @@ jobs:
                   final TextPaint foot = new TextPaint(Paint.ANTI_ALIAS_FLAG);
                   final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
                   final int footH;
+                  final java.util.LinkedHashMap<String, Bitmap> imgCache = new java.util.LinkedHashMap<String, Bitmap>(16, 0.75f, true) {
+                      @Override
+                      protected boolean removeEldestEntry(java.util.Map.Entry<String, Bitmap> eldest) {
+                          return size() > 8;
+                      }
+                  };
+                  final Paint hlPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+                  final Path hlPath = new Path();
+                  final Rect imgRect = new Rect();
+                  ScaleGestureDetector sgd;
+                  float pinch = 1f;
+                  boolean scaling = false, longFired = false;
+                  Runnable longRun;
 
                   // анимация: dir=+1 вперёд (текущая уезжает влево), dir=-1 назад (предыдущая выезжает слева)
                   int dir = 0;
@@ -1361,6 +1685,35 @@ jobs:
                   PageView(Context c) {
                       super(c);
                       footH = dp(22);
+                      sgd = new ScaleGestureDetector(c, new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                          @Override
+                          public boolean onScaleBegin(ScaleGestureDetector d) {
+                              scaling = true;
+                              pinch = 1f;
+                              dragging = false;
+                              dir = 0;
+                              if (longRun != null) removeCallbacks(longRun);
+                              invalidate();
+                              return true;
+                          }
+
+                          @Override
+                          public boolean onScale(ScaleGestureDetector d) {
+                              pinch *= d.getScaleFactor();
+                              return true;
+                          }
+
+                          @Override
+                          public void onScaleEnd(ScaleGestureDetector d) {
+                              float ns = Math.max(10f, Math.min(42f, Math.round(opts.size * pinch)));
+                              if (Math.abs(ns - opts.size) >= 1f) {
+                                  opts.size = ns;
+                                  prefs.edit().putFloat("o_size", ns).apply();
+                                  Toast.makeText(NativeReaderActivity.this, "Шрифт: " + Math.round(ns), Toast.LENGTH_SHORT).show();
+                                  repaginate();
+                              }
+                          }
+                      });
                       foot.setTextSize(dp(11));
                       foot.setColor((opts.fg & 0x00ffffff) | 0x99000000);
                   }
@@ -1440,6 +1793,66 @@ jobs:
                   }
 
 
+                  Bitmap imageOf(String id, int dw) {
+                      String k = id + ":" + dw;
+                      Bitmap b = imgCache.get(k);
+                      if (b != null) return b;
+                      byte[] data = book.images.get(id);
+                      if (data == null) return null;
+                      try {
+                          BitmapFactory.Options bo = new BitmapFactory.Options();
+                          bo.inJustDecodeBounds = true;
+                          BitmapFactory.decodeByteArray(data, 0, data.length, bo);
+                          int ss = 1;
+                          while (bo.outWidth / (ss * 2) >= dw) ss *= 2;
+                          BitmapFactory.Options o2 = new BitmapFactory.Options();
+                          o2.inSampleSize = ss;
+                          b = BitmapFactory.decodeByteArray(data, 0, data.length, o2);
+                          if (b != null) imgCache.put(k, b);
+                      } catch (Throwable ignore) {
+                      }
+                      return b;
+                  }
+
+                  /** Место текста под пальцем: {номер блока, смещение в блоке} или null. */
+                  int[] hit(float x, float y) {
+                      if (pages.isEmpty() || cur >= pages.size()) return null;
+                      for (Seg s : pages.get(cur).segs) {
+                          if (s.lay == null) continue;
+                          float top = topInset + s.y;
+                          if (y < top || y > top + s.h) continue;
+                          int lt = s.lay.getLineTop(s.from);
+                          int line = s.lay.getLineForVertical(Math.round(y - top) + lt);
+                          if (line < s.from) line = s.from;
+                          if (line >= s.to) line = s.to - 1;
+                          int off = s.lay.getOffsetForHorizontal(line, x - opts.ml * opts.density);
+                          return new int[]{s.block, off};
+                      }
+                      return null;
+                  }
+
+                  /** Тап по сноске или по выделению; true — тап обработан. */
+                  boolean tapSpecial(float x, float y) {
+                      int[] h = hit(x, y);
+                      if (h == null) return false;
+                      CharSequence t = book.blocks.get(h[0]).text;
+                      if (t instanceof Spanned) {
+                          for (int o = h[1]; o >= Math.max(0, h[1] - 1); o--) {
+                              NoteRef[] refs = ((Spanned) t).getSpans(o, o + 1, NoteRef.class);
+                              if (refs.length > 0 && book.notes.containsKey(refs[0].id)) {
+                                  showNoteRef(refs[0].id);
+                                  return true;
+                              }
+                          }
+                      }
+                      Hl hl = hlAt(h[0], h[1]);
+                      if (hl != null) {
+                          showHlMenu(hl);
+                          return true;
+                      }
+                      return false;
+                  }
+
                   int[] rangeOf(int idx) {
                       Page p = pages.get(idx);
                       return new int[]{p.block, p.ch};
@@ -1495,11 +1908,32 @@ jobs:
                       cv.drawColor(opts.bg);
                       Page p = pages.get(idx);
                       for (Seg s : p.segs) {
-                          cv.save();
                           float left = opts.ml * opts.density;
+                          if (s.lay == null) {
+                              Bitmap ib = imageOf(s.img, s.iw);
+                              if (ib != null) {
+                                  float tw0 = w - (opts.ml + opts.mr) * opts.density;
+                                  int x0 = Math.round(left + (tw0 - s.iw) / 2f);
+                                  int y0 = topInset + s.y;
+                                  imgRect.set(x0, y0, x0 + s.iw, y0 + s.h);
+                                  cv.drawBitmap(ib, null, imgRect, bmp);
+                              }
+                              continue;
+                          }
+                          cv.save();
                           int lt = s.lay.getLineTop(s.from);
                           cv.translate(left, topInset + s.y - lt);
                           cv.clipRect(0, lt, w, lt + s.h);
+                          int segA = s.lay.getLineStart(s.from), segB = s.lay.getLineEnd(s.to - 1);
+                          for (Hl hl : hls) {
+                              if (hl.b != s.block) continue;
+                              int a = Math.max(hl.s, segA), z = Math.min(hl.e, segB);
+                              if (a >= z) continue;
+                              hlPath.reset();
+                              s.lay.getSelectionPath(a, z, hlPath);
+                              hlPaint.setColor(hl.color);
+                              cv.drawPath(hlPath, hlPaint);
+                          }
                           s.lay.draw(cv);
                           cv.restore();
                       }
@@ -1652,12 +2086,30 @@ jobs:
                   public boolean onTouchEvent(MotionEvent e) {
                       if (pages.isEmpty()) return true;
                       int w = getWidth();
+                      sgd.onTouchEvent(e);
+                      if (scaling) {
+                          if (e.getActionMasked() == MotionEvent.ACTION_UP || e.getActionMasked() == MotionEvent.ACTION_CANCEL) scaling = false;
+                          return true;
+                      }
                       switch (e.getActionMasked()) {
                           case MotionEvent.ACTION_DOWN:
                               if (anim != null && anim.isRunning()) anim.end();
                               downX = e.getX();
                               downY = e.getY();
                               dragging = false;
+                              longFired = false;
+                              if (longRun != null) removeCallbacks(longRun);
+                              final float lx = downX, ly = downY;
+                              longRun = () -> {
+                                  if (dragging) return;
+                                  int[] h = hit(lx, ly);
+                                  if (h != null) {
+                                      longFired = true;
+                                      performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+                                      showSelect(h[0], h[1]);
+                                  }
+                              };
+                              postDelayed(longRun, 450);
                               if (vt != null) vt.recycle();
                               vt = VelocityTracker.obtain();
                               vt.addMovement(e);
@@ -1665,6 +2117,7 @@ jobs:
                           case MotionEvent.ACTION_MOVE: {
                               vt.addMovement(e);
                               float dx = e.getX() - downX;
+                              if (longRun != null && (Math.abs(dx) > slop || Math.abs(e.getY() - downY) > slop)) removeCallbacks(longRun);
                               if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(e.getY() - downY)) {
                                   dragging = true;
                                   dir = dx < 0 ? 1 : -1;
@@ -1682,6 +2135,7 @@ jobs:
                           }
                           case MotionEvent.ACTION_UP:
                           case MotionEvent.ACTION_CANCEL: {
+                              if (longRun != null) removeCallbacks(longRun);
                               vt.addMovement(e);
                               vt.computeCurrentVelocity(1000);
                               float vx = vt.getXVelocity();
@@ -1691,9 +2145,12 @@ jobs:
                                   startAnim(dir, prog, complete);
                               } else if (dragging) {
                                   startAnim(dir, prog, false);
-                              } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
+                              } else if (e.getActionMasked() == MotionEvent.ACTION_UP && !longFired) {
                                   float x = e.getX();
                                   if (barsOn) toggleBars();
+                                  else if (tapSpecial(x, e.getY())) {
+                                      // сноска или выделение
+                                  }
                                   else if (x < w / 3f) goTo(cur - 1, true);
                                   else if (x > w * 2f / 3f) goTo(cur + 1, true);
                                   else toggleBars();
