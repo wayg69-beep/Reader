@@ -88,6 +88,412 @@ jobs:
           package com.alreader.webreader;
 
           import android.app.Activity;
+          import android.content.ContentResolver;
+          import android.content.Intent;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Environment;
+          import android.provider.Settings;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import android.util.Base64;
+          import android.view.Window;
+          import android.view.WindowManager;
+          import androidx.activity.result.ActivityResult;
+          import androidx.core.view.WindowCompat;
+          import androidx.core.view.WindowInsetsCompat;
+          import androidx.core.view.WindowInsetsControllerCompat;
+          import com.getcapacitor.JSObject;
+          import com.getcapacitor.Plugin;
+          import com.getcapacitor.PluginCall;
+          import com.getcapacitor.PluginMethod;
+          import com.getcapacitor.annotation.ActivityCallback;
+          import com.getcapacitor.annotation.CapacitorPlugin;
+          import android.database.Cursor;
+          import android.provider.DocumentsContract;
+          import java.io.ByteArrayOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          /**
+           * Нативные функции читалки:
+           *  - яркость окна (как жест яркости в обычных читалках; системная яркость не меняется);
+           *  - полный экран (скрытие строки состояния и кнопок навигации);
+           *  - сохранение файла через системный диалог «Сохранить как» (резервная копия настроек).
+           */
+          @CapacitorPlugin(name = "ReaderNative")
+          public class ReaderNativePlugin extends Plugin {
+
+              // value: 0.01..1 — яркость окна, отрицательное — вернуть системную
+              @PluginMethod
+              public void setBrightness(PluginCall call) {
+                  final Double v = call.getDouble("value", -1.0);
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      Window w = a.getWindow();
+                      WindowManager.LayoutParams lp = w.getAttributes();
+                      if (v == null || v < 0) lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+                      else lp.screenBrightness = (float) Math.max(0.01, Math.min(1.0, v));
+                      w.setAttributes(lp);
+                      call.resolve();
+                  });
+              }
+
+              // Текущая яркость 0..1: окно, а если не задана — системная
+              @PluginMethod
+              public void getBrightness(PluginCall call) {
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      float b = a.getWindow().getAttributes().screenBrightness;
+                      if (b < 0) {
+                          try {
+                              ContentResolver cr = a.getContentResolver();
+                              b = Settings.System.getInt(cr, Settings.System.SCREEN_BRIGHTNESS) / 255f;
+                          } catch (Exception e) {
+                              b = 0.5f;
+                          }
+                      }
+                      JSObject r = new JSObject();
+                      r.put("value", Math.max(0.01f, Math.min(1f, b)));
+                      call.resolve(r);
+                  });
+              }
+
+              @PluginMethod
+              public void setFullscreen(PluginCall call) {
+                  final boolean on = Boolean.TRUE.equals(call.getBoolean("on", false));
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      try {
+                          WindowInsetsControllerCompat c = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
+                          if (c != null) {
+                              int bars = WindowInsetsCompat.Type.statusBars() | WindowInsetsCompat.Type.navigationBars();
+                              if (on) {
+                                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                                  c.hide(bars);
+                              } else {
+                                  c.show(bars);
+                              }
+                          }
+                          call.resolve();
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  });
+              }
+
+              // light=true — тёмные значки в строке состояния и кнопках навигации (для светлого фона страницы)
+              @PluginMethod
+              public void setBarsLight(PluginCall call) {
+                  final boolean light = Boolean.TRUE.equals(call.getBoolean("light", false));
+                  final Activity a = getActivity();
+                  if (a == null) { call.reject("no activity"); return; }
+                  a.runOnUiThread(() -> {
+                      try {
+                          WindowInsetsControllerCompat c = WindowCompat.getInsetsController(a.getWindow(), a.getWindow().getDecorView());
+                          if (c != null) {
+                              c.setAppearanceLightStatusBars(light);
+                              c.setAppearanceLightNavigationBars(light);
+                          }
+                          call.resolve();
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  });
+              }
+
+              // name, mime, data (base64) -> системный диалог «Сохранить как…»
+              @PluginMethod
+              public void saveFile(PluginCall call) {
+                  String name = call.getString("name", "settings.json");
+                  String mime = call.getString("mime", "application/json");
+                  if (call.getString("data") == null) { call.reject("no data"); return; }
+                  Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                  intent.addCategory(Intent.CATEGORY_OPENABLE);
+                  intent.setType(mime);
+                  intent.putExtra(Intent.EXTRA_TITLE, name);
+                  startActivityForResult(call, intent, "saveFileResult");
+              }
+
+              @ActivityCallback
+              private void saveFileResult(PluginCall call, ActivityResult result) {
+                  if (call == null) return;
+                  JSObject r = new JSObject();
+                  if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+                      r.put("saved", false);
+                      call.resolve(r);
+                      return;
+                  }
+                  Uri uri = result.getData().getData();
+                  try {
+                      byte[] bytes = Base64.decode(call.getString("data"), Base64.DEFAULT);
+                      try (OutputStream out = getContext().getContentResolver().openOutputStream(uri, "wt")) {
+                          if (out == null) throw new Exception("не удалось открыть файл для записи");
+                          out.write(bytes);
+                      }
+                      r.put("saved", true);
+                      call.resolve(r);
+                  } catch (Exception e) {
+                      call.reject(e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void openUrl(PluginCall call) {
+                  String url = call.getString("url");
+                  if (url == null) { call.reject("no url"); return; }
+                  try {
+                      Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+                      i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      getContext().startActivity(i);
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject(e.getMessage());
+                  }
+              }
+
+              @PluginMethod
+              public void getProgress(PluginCall call) {
+                  String name = call.getString("name", "");
+                  android.content.SharedPreferences sp = getContext().getSharedPreferences("nativeReader", android.content.Context.MODE_PRIVATE);
+                  String k = "pct_" + Integer.toHexString(name.hashCode());
+                  JSObject r = new JSObject();
+                  r.put("percent", sp.contains(k) ? (double) sp.getFloat(k, 0f) : -1.0);
+                  call.resolve(r);
+              }
+
+              // ---------------------------------------------------------------- нативный экран чтения
+              @PluginMethod
+              public void openNative(PluginCall call) {
+                  final String data = call.getString("data");
+                  if (data == null) { call.reject("no data"); return; }
+                  final String name = call.getString("name", "book");
+                  final Intent i = new Intent(getContext(), NativeReaderActivity.class);
+                  i.putExtra("name", name);
+                  i.putExtra("bg", call.getString("bg"));
+                  i.putExtra("fg", call.getString("fg"));
+                  i.putExtra("align", call.getString("align", "justify"));
+                  i.putExtra("size", call.getFloat("size", 18f));
+                  i.putExtra("lh", call.getFloat("lh", 1.4f));
+                  i.putExtra("indent", call.getFloat("indent", 1.5f));
+                  i.putExtra("para", call.getFloat("para", 0f));
+                  i.putExtra("mt", call.getInt("mt", 16));
+                  i.putExtra("mb", call.getInt("mb", 16));
+                  i.putExtra("ml", call.getInt("ml", 18));
+                  i.putExtra("mr", call.getInt("mr", 18));
+                  i.putExtra("keep", call.getBoolean("keep", false));
+                  new Thread(() -> {
+                      try {
+                          byte[] bytes = Base64.decode(data, Base64.DEFAULT);
+                          try (java.io.FileOutputStream out = new java.io.FileOutputStream(new File(getContext().getCacheDir(), "nr_book.bin"))) {
+                              out.write(bytes);
+                          }
+                          getActivity().runOnUiThread(() -> {
+                              getActivity().startActivity(i);
+                              call.resolve();
+                          });
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  }).start();
+              }
+
+              // ---------------------------------------------------------------- папка с книгами
+              @PluginMethod
+              public void pickFolder(PluginCall call) {
+                  Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+                  intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+                  startActivityForResult(call, intent, "pickFolderResult");
+              }
+
+              @ActivityCallback
+              private void pickFolderResult(PluginCall call, ActivityResult result) {
+                  if (call == null) return;
+                  JSObject r = new JSObject();
+                  if (result.getResultCode() != Activity.RESULT_OK || result.getData() == null || result.getData().getData() == null) {
+                      call.resolve(r);
+                      return;
+                  }
+                  Uri tree = result.getData().getData();
+                  try {
+                      getContext().getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                  } catch (Exception ignored) { }
+                  String name = folderTitle(tree);
+                  r.put("uri", tree.toString());
+                  r.put("name", name);
+                  call.resolve(r);
+              }
+
+              // Настоящее имя папки (как в проводнике). Из адреса его не достать: там бывает просто номер вроде msf:1000012345
+              private String folderTitle(Uri tree) {
+                  try {
+                      String id = DocumentsContract.getTreeDocumentId(tree);
+                      Uri doc = DocumentsContract.buildDocumentUriUsingTree(tree, id);
+                      try (Cursor c = getContext().getContentResolver().query(doc, new String[] { DocumentsContract.Document.COLUMN_DISPLAY_NAME }, null, null, null)) {
+                          if (c != null && c.moveToFirst()) {
+                              String n = c.getString(0);
+                              if (n != null && !n.isEmpty()) return n;
+                          }
+                      }
+                  } catch (Exception ignored) { }
+                  String name = tree.getLastPathSegment();
+                  if (name != null && name.contains(":")) name = name.substring(name.lastIndexOf(':') + 1);
+                  if (name != null && name.contains("/")) name = name.substring(name.lastIndexOf('/') + 1);
+                  return name == null || name.isEmpty() ? "папка" : name;
+              }
+
+              @PluginMethod
+              public void folderName(PluginCall call) {
+                  final String u = call.getString("uri");
+                  if (u == null) { call.reject("no uri"); return; }
+                  JSObject r = new JSObject();
+                  r.put("name", u.startsWith("/") ? new File(u).getName() : folderTitle(Uri.parse(u)));
+                  call.resolve(r);
+              }
+
+              // Все файлы папки (с вложенными, глубина до 6): [{name, uri, size}]
+              @PluginMethod
+              public void listFolder(PluginCall call) {
+                  final String treeStr = call.getString("uri");
+                  if (treeStr == null) { call.reject("no uri"); return; }
+                  new Thread(() -> {
+                      try {
+                          JSONArray out = new JSONArray();
+                          if (treeStr.startsWith("/")) {
+                              walkFiles(new File(treeStr), 0, out);
+                          } else {
+                              Uri tree = Uri.parse(treeStr);
+                              String rootId = DocumentsContract.getTreeDocumentId(tree);
+                              walk(tree, rootId, 0, out);
+                          }
+                          JSObject r = new JSObject();
+                          r.put("files", out);
+                          call.resolve(r);
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  }).start();
+              }
+
+              // Обычная папка по пути (нужен «доступ ко всем файлам»): так можно следить за Загрузками
+              private void walkFiles(File dir, int depth, JSONArray out) throws Exception {
+                  if (depth > 6 || out.length() > 5000) return;
+                  File[] list = dir.listFiles();
+                  if (list == null) throw new Exception("нет доступа к папке");
+                  for (File f : list) {
+                      String n = f.getName();
+                      if (n.startsWith(".")) continue;
+                      if (f.isDirectory()) {
+                          walkFiles(f, depth + 1, out);
+                      } else {
+                          JSONObject o = new JSONObject();
+                          o.put("name", n);
+                          o.put("size", f.length());
+                          o.put("uri", f.getAbsolutePath());
+                          out.put(o);
+                      }
+                  }
+              }
+
+              private void walk(Uri tree, String docId, int depth, JSONArray out) throws Exception {
+                  if (depth > 6 || out.length() > 5000) return;
+                  Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+                  String[] cols = {
+                      DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                      DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                      DocumentsContract.Document.COLUMN_MIME_TYPE,
+                      DocumentsContract.Document.COLUMN_SIZE
+                  };
+                  try (Cursor c = getContext().getContentResolver().query(children, cols, null, null, null)) {
+                      if (c == null) return;
+                      while (c.moveToNext()) {
+                          String id = c.getString(0);
+                          String name = c.getString(1);
+                          String mime = c.getString(2);
+                          long size = c.isNull(3) ? 0 : c.getLong(3);
+                          if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                              walk(tree, id, depth + 1, out);
+                          } else {
+                              JSONObject o = new JSONObject();
+                              o.put("name", name);
+                              o.put("size", size);
+                              o.put("uri", DocumentsContract.buildDocumentUriUsingTree(tree, id).toString());
+                              out.put(o);
+                          }
+                      }
+                  }
+              }
+
+              // ---------------------------------------------------------------- доступ ко всем файлам (Загрузки)
+              private boolean allFiles() {
+                  if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+                  return getContext().checkSelfPermission(android.Manifest.permission.READ_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+              }
+
+              @PluginMethod
+              public void hasAllFiles(PluginCall call) {
+                  JSObject r = new JSObject();
+                  r.put("granted", allFiles());
+                  r.put("path", Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).getAbsolutePath());
+                  call.resolve(r);
+              }
+
+              // Открывает системный экран «Доступ ко всем файлам» для приложения; разрешение включается там переключателем
+              @PluginMethod
+              public void requestAllFiles(PluginCall call) {
+                  try {
+                      if (Build.VERSION.SDK_INT >= 30) {
+                          Intent i = new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, Uri.parse("package:" + getContext().getPackageName()));
+                          try {
+                              getActivity().startActivity(i);
+                          } catch (Exception e) {
+                              getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                          }
+                      } else {
+                          getActivity().requestPermissions(new String[] { android.Manifest.permission.READ_EXTERNAL_STORAGE }, 4711);
+                      }
+                      call.resolve();
+                  } catch (Exception e) {
+                      call.reject(e.getMessage());
+                  }
+              }
+
+              // Содержимое файла по uri в base64 (до ~60 МБ)
+              @PluginMethod
+              public void readFile(PluginCall call) {
+                  final String uriStr = call.getString("uri");
+                  if (uriStr == null) { call.reject("no uri"); return; }
+                  new Thread(() -> {
+                      try (InputStream in = uriStr.startsWith("/") ? new FileInputStream(uriStr) : getContext().getContentResolver().openInputStream(Uri.parse(uriStr))) {
+                          if (in == null) throw new Exception("не удалось открыть файл");
+                          ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                          byte[] buf = new byte[64 * 1024];
+                          int n;
+                          long total = 0;
+                          while ((n = in.read(buf)) > 0) {
+                              total += n;
+                              if (total > 60L * 1024 * 1024) throw new Exception("файл слишком большой");
+                              bos.write(buf, 0, n);
+                          }
+                          JSObject r = new JSObject();
+                          r.put("data", Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP));
+                          call.resolve(r);
+                      } catch (Exception e) {
+                          call.reject(e.getMessage());
+                      }
+                  }).start();
+              }
+          }
+          EOF
+          cat << 'EOF' > "$PKG_DIR/NativeReaderActivity.java"
+          package com.alreader.webreader;
+
+          import android.app.Activity;
           import android.app.AlertDialog;
           import android.app.Dialog;
           import android.view.KeyEvent;
@@ -1112,810 +1518,6 @@ jobs:
                               cv.drawPath(rb, rp);
                               break;
                           }
-                      }
-                      String f = (idx + 1) + " / " + pages.size();
-                      foot.setTextAlign(Paint.Align.RIGHT);
-                      cv.drawText(f, w - opts.mr * opts.density, h - dp(opts.mb) * 0.6f - dp(2), foot);
-                      foot.setTextAlign(Paint.Align.LEFT);
-                      String t = book.title;
-                      if (t.length() > 40) t = t.substring(0, 40) + "…";
-                      cv.drawText(t, opts.ml * opts.density, h - dp(opts.mb) * 0.6f - dp(2), foot);
-                      return bm;
-                  }
-
-                  Bitmap get(int idx) {
-                      if (idx < 0 || idx >= pages.size()) return null;
-                      if (idx == iCur && bCur != null) return bCur;
-                      if (idx == iPrev && bPrev != null) return bPrev;
-                      if (idx == iNext && bNext != null) return bNext;
-                      return render(idx);
-                  }
-
-                  void cache() {
-                      Bitmap a = get(cur - 1), b = get(cur), c = get(cur + 1);
-                      bPrev = a;
-                      iPrev = a == null ? -1 : cur - 1;
-                      bCur = b;
-                      iCur = b == null ? -1 : cur;
-                      bNext = c;
-                      iNext = c == null ? -1 : cur + 1;
-                  }
-
-                  @Override
-                  protected void onDraw(Canvas cv) {
-                      cv.drawColor(opts.bg);
-                      if (pages.isEmpty() || cur >= pages.size()) {
-                          if (message != null) {
-                              foot.setTextAlign(Paint.Align.CENTER);
-                              cv.drawText(message, getWidth() / 2f, getHeight() / 2f, foot);
-                              foot.setTextAlign(Paint.Align.LEFT);
-                          }
-                          return;
-                      }
-                      if (iCur != cur) cache();
-                      int w = getWidth();
-                      if (dir == 0) {
-                          if (bCur != null) cv.drawBitmap(bCur, 0, 0, null);
-                          return;
-                      }
-                      if (dir > 0) {
-                          if (bNext != null) cv.drawBitmap(bNext, 0, 0, null);
-                          float x = -w * prog;
-                          if (bCur != null) cv.drawBitmap(bCur, x, 0, bmp);
-                          drawShadow(cv, x + w);
-                      } else {
-                          if (bCur != null) cv.drawBitmap(bCur, 0, 0, null);
-                          float x = -w + w * prog;
-                          if (bPrev != null) cv.drawBitmap(bPrev, x, 0, bmp);
-                          drawShadow(cv, x + w);
-                      }
-                  }
-
-                  void drawShadow(Canvas cv, float edge) {
-                      float sw = dp(18);
-                      shadow.setShader(new LinearGradient(edge, 0, edge + sw, 0, 0x55000000, 0x00000000, Shader.TileMode.CLAMP));
-                      cv.drawRect(edge, 0, edge + sw, getHeight(), shadow);
-                  }
-
-                  void goTo(int idx, boolean animate) {
-                      if (pages.isEmpty()) return;
-                      idx = Math.max(0, Math.min(pages.size() - 1, idx));
-                      if (idx == cur) return;
-                      if (animate && idx == cur + 1) {
-                          startAnim(1, 0f, true);
-                          return;
-                      }
-                      if (animate && idx == cur - 1) {
-                          startAnim(-1, 0f, true);
-                          return;
-                      }
-                      cur = idx;
-                      invalidate();
-                      updateInfo();
-                      savePos();
-                  }
-
-                  void startAnim(int d, float from, boolean complete) {
-                      if (anim != null) anim.cancel();
-                      if (d > 0 && cur + 1 >= pages.size()) {
-                          dir = 0;
-                          invalidate();
-                          return;
-                      }
-                      if (d < 0 && cur - 1 < 0) {
-                          dir = 0;
-                          invalidate();
-                          return;
-                      }
-                      dir = d;
-                      if (iCur != cur) cache();
-                      final boolean done = complete;
-                      final float to = complete ? 1f : 0f;
-                      anim = ValueAnimator.ofFloat(from, to);
-                      anim.setDuration((long) (240 * Math.abs(to - from) + 40));
-                      anim.setInterpolator(new DecelerateInterpolator(1.4f));
-                      anim.addUpdateListener(a -> {
-                          prog = (float) a.getAnimatedValue();
-                          invalidate();
-                      });
-                      anim.addListener(new android.animation.AnimatorListenerAdapter() {
-                          boolean cancelled = false;
-
-                          @Override
-                          public void onAnimationCancel(android.animation.Animator a) {
-                              cancelled = true;
-                          }
-
-                          @Override
-                          public void onAnimationEnd(android.animation.Animator a) {
-                              if (cancelled) return;
-                              if (done) {
-                                  cur += dir;
-                                  updateInfo();
-                                  savePos();
-                              }
-                              dir = 0;
-                              prog = 0f;
-                              invalidate();
-                          }
-                      });
-                      anim.start();
-                  }
-
-                  @Override
-                  public boolean onTouchEvent(MotionEvent e) {
-                      if (pages.isEmpty()) return true;
-                      int w = getWidth();
-                      switch (e.getActionMasked()) {
-                          case MotionEvent.ACTION_DOWN:
-                              if (anim != null && anim.isRunning()) anim.end();
-                              downX = e.getX();
-                              downY = e.getY();
-                              dragging = false;
-                              if (vt != null) vt.recycle();
-                              vt = VelocityTracker.obtain();
-                              vt.addMovement(e);
-                              return true;
-                          case MotionEvent.ACTION_MOVE: {
-                              vt.addMovement(e);
-                              float dx = e.getX() - downX;
-                              if (!dragging && Math.abs(dx) > slop && Math.abs(dx) > Math.abs(e.getY() - downY)) {
-                                  dragging = true;
-                                  dir = dx < 0 ? 1 : -1;
-                                  if (iCur != cur) cache();
-                                  if ((dir > 0 && cur + 1 >= pages.size()) || (dir < 0 && cur == 0)) {
-                                      dragging = false;
-                                      dir = 0;
-                                  }
-                              }
-                              if (dragging) {
-                                  prog = Math.max(0f, Math.min(1f, Math.abs(dx) / w));
-                                  invalidate();
-                              }
-                              return true;
-                          }
-                          case MotionEvent.ACTION_UP:
-                          case MotionEvent.ACTION_CANCEL: {
-                              vt.addMovement(e);
-                              vt.computeCurrentVelocity(1000);
-                              float vx = vt.getXVelocity();
-                              if (dragging && e.getActionMasked() == MotionEvent.ACTION_UP) {
-                                  boolean fling = (dir > 0 && vx < -900) || (dir < 0 && vx > 900);
-                                  boolean complete = fling || prog > 0.3f;
-                                  startAnim(dir, prog, complete);
-                              } else if (dragging) {
-                                  startAnim(dir, prog, false);
-                              } else if (e.getActionMasked() == MotionEvent.ACTION_UP) {
-                                  float x = e.getX();
-                                  if (barsOn) toggleBars();
-                                  else if (x < w / 3f) goTo(cur - 1, true);
-                                  else if (x > w * 2f / 3f) goTo(cur + 1, true);
-                                  else toggleBars();
-                              }
-                              dragging = false;
-                              return true;
-                          }
-                      }
-                      return true;
-                  }
-              }
-          }
-          EOF
-          cat << 'EOF' > "$PKG_DIR/NativeReaderActivity.java"
-          package com.alreader.webreader;
-
-          import android.app.Activity;
-          import android.animation.ValueAnimator;
-          import android.content.Context;
-          import android.content.SharedPreferences;
-          import android.graphics.Bitmap;
-          import android.graphics.Canvas;
-          import android.graphics.Color;
-          import android.graphics.LinearGradient;
-          import android.graphics.Paint;
-          import android.graphics.Shader;
-          import android.graphics.Typeface;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.text.Layout;
-          import android.text.SpannableStringBuilder;
-          import android.text.Spanned;
-          import android.text.StaticLayout;
-          import android.text.TextPaint;
-          import android.text.style.LeadingMarginSpan;
-          import android.text.style.StyleSpan;
-          import android.util.TypedValue;
-          import android.util.Xml;
-          import android.view.Gravity;
-          import android.view.MotionEvent;
-          import android.view.VelocityTracker;
-          import android.view.View;
-          import android.view.ViewConfiguration;
-          import android.view.WindowManager;
-          import android.view.animation.DecelerateInterpolator;
-          import android.widget.FrameLayout;
-          import android.widget.LinearLayout;
-          import android.widget.SeekBar;
-          import android.widget.TextView;
-          import androidx.core.view.WindowCompat;
-          import androidx.core.view.WindowInsetsCompat;
-          import androidx.core.view.WindowInsetsControllerCompat;
-          import java.io.ByteArrayInputStream;
-          import java.io.ByteArrayOutputStream;
-          import java.io.File;
-          import java.io.FileInputStream;
-          import java.io.InputStream;
-          import java.util.ArrayList;
-          import java.util.List;
-          import java.util.Locale;
-          import java.util.zip.ZipEntry;
-          import java.util.zip.ZipInputStream;
-          import org.xmlpull.v1.XmlPullParser;
-
-          /**
-           * Нативный экран чтения FB2 (прототип). Собственная реализация на стандартных API Android:
-           * разбор XML (XmlPullParser), вёрстка StaticLayout, отрисовка в Canvas, листание со сдвигом страницы.
-           */
-          public class NativeReaderActivity extends Activity {
-
-              // ------------------------------------------------------------------ модель книги
-              static final int T_PARA = 0, T_TITLE = 1, T_SUB = 2, T_EMPTY = 3;
-
-              static final class Blk {
-                  int type;
-                  SpannableStringBuilder text;
-              }
-
-              static final class Book {
-                  String title = "", author = "", lang = "ru";
-                  final List<Blk> blocks = new ArrayList<>();
-              }
-
-              // ------------------------------------------------------------------ разбор FB2
-              static byte[] readAll(InputStream in) throws Exception {
-                  ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                  byte[] buf = new byte[64 * 1024];
-                  int n;
-                  while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
-                  return bos.toByteArray();
-              }
-
-              static Book parse(byte[] data) throws Exception {
-                  if (data.length > 4 && data[0] == 'P' && data[1] == 'K') {
-                      ZipInputStream zin = new ZipInputStream(new ByteArrayInputStream(data));
-                      ZipEntry e;
-                      byte[] found = null;
-                      while ((e = zin.getNextEntry()) != null) {
-                          if (e.getName().toLowerCase(Locale.ROOT).endsWith(".fb2")) {
-                              found = readAll(zin);
-                              break;
-                          }
-                      }
-                      if (found == null) throw new Exception("В архиве нет .fb2");
-                      data = found;
-                  }
-                  Book book = new Book();
-                  XmlPullParser xp = Xml.newPullParser();
-                  try {
-                      // терпимый режим: книги с неправильно закрытыми тегами (как у браузерного разбора)
-                      xp.setFeature("http://xmlpull.org/v1/doc/features.html#relaxed", true);
-                  } catch (Throwable ignore) {
-                  }
-                  xp.setInput(new ByteArrayInputStream(data), null);
-
-                  int depth = 0, skipUntil = -1, titleDepth = 0;
-                  boolean inDesc = false, inTitleInfo = false, inBlock = false;
-                  String descTag = "";
-                  String first = "", last = "";
-                  boolean authorDone = false;
-                  SpannableStringBuilder cur = null;
-                  int curType = T_PARA;
-                  List<int[]> styleStack = new ArrayList<>();
-
-                  int ev = xp.getEventType();
-                  try {
-                  while (ev != XmlPullParser.END_DOCUMENT) {
-                      if (ev == XmlPullParser.START_TAG) {
-                          depth++;
-                          String n = xp.getName();
-                          if (skipUntil >= 0) {
-                              // внутри пропускаемого блока
-                          } else if (n.equals("binary") || n.equals("stylesheet")) {
-                              skipUntil = depth;
-                          } else if (n.equals("body")) {
-                              String nm = xp.getAttributeValue(null, "name");
-                              if (nm != null && nm.equals("notes")) skipUntil = depth;
-                          } else if (n.equals("description")) {
-                              inDesc = true;
-                          } else if (inDesc) {
-                              if (n.equals("title-info")) inTitleInfo = true;
-                              else if (n.equals("lang") && inTitleInfo) descTag = "lang";
-                              else if (n.equals("book-title") && inTitleInfo) descTag = "title";
-                              else if (n.equals("first-name") && inTitleInfo && !authorDone) descTag = "first";
-                              else if (n.equals("last-name") && inTitleInfo && !authorDone) descTag = "last";
-                              else descTag = "";
-                          } else if (n.equals("title")) {
-                              titleDepth++;
-                          } else if (n.equals("p") || n.equals("v") || n.equals("text-author") || n.equals("subtitle")) {
-                              inBlock = true;
-                              cur = new SpannableStringBuilder();
-                              styleStack.clear();
-                              curType = n.equals("subtitle") ? T_SUB : (titleDepth > 0 ? T_TITLE : T_PARA);
-                          } else if (n.equals("empty-line")) {
-                              Blk b = new Blk();
-                              b.type = T_EMPTY;
-                              b.text = new SpannableStringBuilder("\u00a0");
-                              book.blocks.add(b);
-                          } else if (inBlock && (n.equals("strong") || n.equals("emphasis"))) {
-                              styleStack.add(new int[]{cur.length(), n.equals("strong") ? Typeface.BOLD : Typeface.ITALIC});
-                          }
-                      } else if (ev == XmlPullParser.TEXT) {
-                          String t = xp.getText();
-                          if (skipUntil >= 0 || t == null) {
-                              // пропуск
-                          } else if (inDesc) {
-                              String s = t.trim();
-                              if (descTag.equals("title")) book.title += s;
-                              else if (descTag.equals("first")) first += s;
-                              else if (descTag.equals("last")) last += s;
-                              else if (descTag.equals("lang") && !s.isEmpty()) book.lang = s;
-                          } else if (inBlock && cur != null) {
-                              String s = t.replaceAll("[\\s\\u00a0]+", " ");
-                              if (cur.length() == 0 || cur.charAt(cur.length() - 1) == ' ') {
-                                  if (s.startsWith(" ")) s = s.substring(1);
-                              }
-                              cur.append(s);
-                          }
-                      } else if (ev == XmlPullParser.END_TAG) {
-                          String n = xp.getName();
-                          if (skipUntil >= 0) {
-                              if (depth == skipUntil) skipUntil = -1;
-                          } else if (n.equals("description")) {
-                              inDesc = false;
-                          } else if (inDesc) {
-                              if (n.equals("title-info")) inTitleInfo = false;
-                              if (n.equals("author") && inTitleInfo) {
-                                  authorDone = true;
-                                  book.author = (first + " " + last).trim();
-                              }
-                              descTag = "";
-                          } else if (n.equals("title")) {
-                              if (titleDepth > 0) titleDepth--;
-                          } else if (inBlock && (n.equals("p") || n.equals("v") || n.equals("text-author") || n.equals("subtitle"))) {
-                              inBlock = false;
-                              int len = cur.length();
-                              while (len > 0 && cur.charAt(len - 1) == ' ') {
-                                  cur.delete(len - 1, len);
-                                  len--;
-                              }
-                              if (len > 0) {
-                                  Blk b = new Blk();
-                                  b.type = curType;
-                                  b.text = cur;
-                                  book.blocks.add(b);
-                              }
-                              cur = null;
-                          } else if (inBlock && (n.equals("strong") || n.equals("emphasis")) && !styleStack.isEmpty()) {
-                              int[] st = styleStack.remove(styleStack.size() - 1);
-                              if (cur.length() > st[0]) cur.setSpan(new StyleSpan(st[1]), st[0], cur.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                          }
-                          depth--;
-                      }
-                      ev = xp.next();
-                  }
-                  } catch (Exception err) {
-                      // битый XML: оставляем то, что успели прочитать
-                      if (book.blocks.size() < 5) throw err;
-                  }
-                  if (book.blocks.isEmpty()) throw new Exception("В книге нет текста");
-                  return book;
-              }
-
-              // ------------------------------------------------------------------ вёрстка
-              static final class Seg {
-                  Layout lay;
-                  int from, to; // строки [from, to)
-                  int y;        // верх сегмента на странице
-                  int h;
-              }
-
-              static final class Page {
-                  final List<Seg> segs = new ArrayList<>();
-                  int block, ch; // позиция начала страницы
-              }
-
-              static final class Opts {
-                  int bg = Color.parseColor("#faf6ec"), fg = Color.parseColor("#2a2a2a");
-                  float size = 18f, lh = 1.4f, indent = 1.5f, para = 0f;
-                  int mt = 16, mb = 16, ml = 18, mr = 18;
-                  boolean justify = true;
-                  float density = 1f;
-              }
-
-              static int color(String s, int def) {
-                  try {
-                      return s == null ? def : Color.parseColor(s);
-                  } catch (Exception e) {
-                      return def;
-                  }
-              }
-
-              static List<Page> paginate(Book book, Opts o, int w, int h, int top, int bottom, int gen, int[] genRef) {
-                  List<Page> pages = new ArrayList<>();
-                  float d = o.density;
-                  int tw = w - (int) ((o.ml + o.mr) * d);
-                  int th = h - top - bottom;
-                  if (tw < 100 || th < 100) return pages;
-
-                  TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                  body.setTypeface(Typeface.SERIF);
-                  body.setTextSize(o.size * d);
-                  body.setColor(o.fg);
-                  TextPaint head = new TextPaint(body);
-                  head.setTextSize(o.size * d * 1.35f);
-                  head.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
-                  TextPaint sub = new TextPaint(body);
-                  sub.setTypeface(Typeface.create(Typeface.SERIF, Typeface.BOLD));
-                  try {
-                      Locale loc = Locale.forLanguageTag(book.lang);
-                      body.setTextLocale(loc);
-                      head.setTextLocale(loc);
-                      sub.setTextLocale(loc);
-                  } catch (Exception ignore) {
-                  }
-                  int lineH = Math.round(body.getFontSpacing() * o.lh);
-
-                  Page page = new Page();
-                  int y = 0;
-                  boolean pageHasText = false;
-                  for (int bi = 0; bi < book.blocks.size(); bi++) {
-                      if (genRef[0] != gen) return null; // отменено
-                      Blk b = book.blocks.get(bi);
-                      int before = 0, after = 0;
-                      TextPaint p = body;
-                      Layout.Alignment al = Layout.Alignment.ALIGN_NORMAL;
-                      SpannableStringBuilder t = new SpannableStringBuilder(b.text);
-                      boolean justify = o.justify;
-                      if (b.type == T_TITLE) {
-                          p = head;
-                          al = Layout.Alignment.ALIGN_CENTER;
-                          before = lineH;
-                          after = lineH / 2;
-                          justify = false;
-                      } else if (b.type == T_SUB) {
-                          p = sub;
-                          al = Layout.Alignment.ALIGN_CENTER;
-                          before = lineH / 2;
-                          after = lineH / 3;
-                          justify = false;
-                      } else if (b.type == T_EMPTY) {
-                          justify = false;
-                      } else {
-                          before = Math.round(o.para * o.size * d);
-                          if (o.indent > 0) {
-                              t.setSpan(new LeadingMarginSpan.Standard(Math.round(o.indent * o.size * d), 0), 0, t.length(), Spanned.SPAN_PARAGRAPH);
-                          }
-                      }
-                      StaticLayout.Builder sb = StaticLayout.Builder.obtain(t, 0, t.length(), p, tw)
-                              .setAlignment(al)
-                              .setIncludePad(false)
-                              .setLineSpacing(0f, b.type == T_TITLE ? 1.15f : o.lh)
-                              .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
-                              .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_FULL);
-                      if (Build.VERSION.SDK_INT >= 26) {
-                          sb.setJustificationMode(justify ? Layout.JUSTIFICATION_MODE_INTER_WORD : Layout.JUSTIFICATION_MODE_NONE);
-                      }
-                      StaticLayout lay = sb.build();
-
-                      if (pageHasText) y += before;
-                      else y += 0;
-                      int lines = lay.getLineCount();
-                      int l = 0;
-                      while (l < lines) {
-                          int lh1 = lay.getLineBottom(l) - lay.getLineTop(l);
-                          if (y + lh1 > th && pageHasText) {
-                              pages.add(page);
-                              page = new Page();
-                              y = 0;
-                              pageHasText = false;
-                          }
-                          if (!pageHasText) {
-                              page.block = bi;
-                              page.ch = lay.getLineStart(l);
-                              pageHasText = true;
-                          }
-                          // сколько строк уместится
-                          int e = l;
-                          int acc = 0;
-                          while (e < lines) {
-                              int hh = lay.getLineBottom(e) - lay.getLineTop(e);
-                              if (y + acc + hh > th && e > l) break;
-                              acc += hh;
-                              e++;
-                          }
-                          Seg s = new Seg();
-                          s.lay = lay;
-                          s.from = l;
-                          s.to = e;
-                          s.y = y;
-                          s.h = acc;
-                          page.segs.add(s);
-                          y += acc;
-                          l = e;
-                      }
-                      y += after;
-                      if (b.type == T_EMPTY && !pageHasText) {
-                          // пустая строка в начале страницы не нужна
-                          y = 0;
-                      }
-                  }
-                  if (!page.segs.isEmpty()) pages.add(page);
-                  return pages;
-              }
-
-              // ------------------------------------------------------------------ экран
-              private PageView view;
-              private Book book;
-              private Opts opts = new Opts();
-              private String key;
-              private SharedPreferences prefs;
-              private View bars;
-              private TextView titleTv, infoTv;
-              private SeekBar seek;
-              private boolean barsOn = false;
-
-              @Override
-              protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  Bundle ex = getIntent().getExtras();
-                  if (ex == null) {
-                      finish();
-                      return;
-                  }
-                  opts.density = getResources().getDisplayMetrics().density;
-                  opts.bg = color(ex.getString("bg"), opts.bg);
-                  opts.fg = color(ex.getString("fg"), opts.fg);
-                  opts.size = ex.getFloat("size", 18f);
-                  opts.lh = ex.getFloat("lh", 1.4f);
-                  opts.indent = ex.getFloat("indent", 1.5f);
-                  opts.para = ex.getFloat("para", 0f);
-                  opts.mt = ex.getInt("mt", 16);
-                  opts.mb = ex.getInt("mb", 16);
-                  opts.ml = ex.getInt("ml", 18);
-                  opts.mr = ex.getInt("mr", 18);
-                  opts.justify = !"left".equals(ex.getString("align"));
-                  String name = ex.getString("name", "book");
-                  key = Integer.toHexString(name.hashCode());
-                  prefs = getSharedPreferences("nativeReader", Context.MODE_PRIVATE);
-
-                  WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
-                  if (Build.VERSION.SDK_INT >= 28) {
-                      getWindow().getAttributes().layoutInDisplayCutoutMode =
-                              WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-                  }
-                  getWindow().getDecorView().setBackgroundColor(opts.bg);
-                  WindowInsetsControllerCompat c = new WindowInsetsControllerCompat(getWindow(), getWindow().getDecorView());
-                  c.hide(WindowInsetsCompat.Type.systemBars());
-                  c.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
-
-                  FrameLayout root = new FrameLayout(this);
-                  root.setBackgroundColor(opts.bg);
-                  view = new PageView(this);
-                  root.addView(view, new FrameLayout.LayoutParams(-1, -1));
-
-                  // панель по тапу в центре
-                  LinearLayout panel = new LinearLayout(this);
-                  panel.setOrientation(LinearLayout.VERTICAL);
-                  panel.setBackgroundColor(0xE6181818);
-                  int pad = dp(14);
-                  panel.setPadding(pad, dp(28), pad, pad);
-                  titleTv = new TextView(this);
-                  titleTv.setTextColor(Color.WHITE);
-                  titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-                  titleTv.setSingleLine(true);
-                  titleTv.setOnClickListener(v -> finish());
-                  panel.addView(titleTv);
-                  infoTv = new TextView(this);
-                  infoTv.setTextColor(0xFFBBBBBB);
-                  infoTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-                  panel.addView(infoTv);
-                  seek = new SeekBar(this);
-                  panel.addView(seek);
-                  TextView close = new TextView(this);
-                  close.setText("‹ Назад к библиотеке");
-                  close.setTextColor(0xFF8CC8FF);
-                  close.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-                  close.setPadding(0, dp(10), 0, 0);
-                  close.setOnClickListener(v -> finish());
-                  panel.addView(close);
-                  FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(-1, -2, Gravity.TOP);
-                  root.addView(panel, lp);
-                  bars = panel;
-                  bars.setVisibility(View.GONE);
-                  seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-                      @Override
-                      public void onProgressChanged(SeekBar s, int p, boolean user) {
-                          if (user) view.goTo(p, false);
-                      }
-
-                      @Override
-                      public void onStartTrackingTouch(SeekBar s) {
-                      }
-
-                      @Override
-                      public void onStopTrackingTouch(SeekBar s) {
-                      }
-                  });
-                  setContentView(root);
-
-                  new Thread(() -> {
-                      try {
-                          File f = new File(getCacheDir(), "nr_book.bin");
-                          byte[] data;
-                          try (FileInputStream in = new FileInputStream(f)) {
-                              data = readAll(in);
-                          }
-                          final Book bk = parse(data);
-                          runOnUiThread(() -> {
-                              book = bk;
-                              titleTv.setText(bk.title.isEmpty() ? "Книга" : bk.title + (bk.author.isEmpty() ? "" : " — " + bk.author));
-                              view.setBook(bk);
-                          });
-                      } catch (Throwable e) {
-                          final String msg = String.valueOf(e.getMessage());
-                          runOnUiThread(() -> view.fail("Не удалось открыть: " + msg));
-                      }
-                  }).start();
-              }
-
-              int dp(float v) {
-                  return Math.round(v * opts.density);
-              }
-
-              void toggleBars() {
-                  barsOn = !barsOn;
-                  bars.setVisibility(barsOn ? View.VISIBLE : View.GONE);
-                  if (barsOn) updateInfo();
-              }
-
-              void updateInfo() {
-                  int n = view.pageCount();
-                  if (n == 0) return;
-                  int p = view.cur;
-                  infoTv.setText((p + 1) + " / " + n + "  ·  " + Math.round(100f * (p + 1) / n) + "%");
-                  seek.setMax(Math.max(0, n - 1));
-                  seek.setProgress(p);
-              }
-
-              @Override
-              protected void onPause() {
-                  super.onPause();
-                  view.savePos();
-              }
-
-              // ------------------------------------------------------------------ страница
-              final class PageView extends View {
-                  List<Page> pages = new ArrayList<>();
-                  int cur = 0;
-                  String message = "Загружаю…";
-                  int gen = 0;
-                  final int[] genRef = new int[]{0};
-                  int topInset = 0;
-                  Bitmap bCur, bPrev, bNext;
-                  int iCur = -1, iPrev = -1, iNext = -1;
-                  final Paint bmp = new Paint(Paint.FILTER_BITMAP_FLAG);
-                  final Paint shadow = new Paint();
-                  final TextPaint foot = new TextPaint(Paint.ANTI_ALIAS_FLAG);
-                  final int slop = ViewConfiguration.get(getContext()).getScaledTouchSlop();
-                  final int footH;
-
-                  // анимация: dir=+1 вперёд (текущая уезжает влево), dir=-1 назад (предыдущая выезжает слева)
-                  int dir = 0;
-                  float prog = 0f; // 0..1
-                  ValueAnimator anim;
-                  float downX, downY;
-                  boolean dragging = false;
-                  VelocityTracker vt;
-
-                  PageView(Context c) {
-                      super(c);
-                      footH = dp(22);
-                      foot.setTextSize(dp(11));
-                      foot.setColor((opts.fg & 0x00ffffff) | 0x99000000);
-                  }
-
-                  void fail(String m) {
-                      message = m;
-                      invalidate();
-                  }
-
-                  void setBook(Book b) {
-                      book = b;
-                      if (getWidth() > 0) repaginate();
-                  }
-
-                  int pageCount() {
-                      return pages.size();
-                  }
-
-                  @Override
-                  protected void onSizeChanged(int w, int h, int ow, int oh) {
-                      super.onSizeChanged(w, h, ow, oh);
-                      if (book != null && w > 0 && h > 0) repaginate();
-                  }
-
-                  void repaginate() {
-                      final int w = getWidth(), h = getHeight();
-                      if (w <= 0 || h <= 0 || book == null) return;
-                      int top = dp(opts.mt), bottom = dp(opts.mb) + footH;
-                      if (Build.VERSION.SDK_INT >= 28 && getRootWindowInsets() != null && getRootWindowInsets().getDisplayCutout() != null) {
-                          top += getRootWindowInsets().getDisplayCutout().getSafeInsetTop();
-                      }
-                      topInset = top;
-                      final int fTop = top, fBottom = bottom;
-                      final int myGen = ++gen;
-                      genRef[0] = myGen;
-                      // позиция, к которой вернёмся
-                      int rb = -1, rc = 0;
-                      if (!pages.isEmpty() && cur < pages.size()) {
-                          rb = pages.get(cur).block;
-                          rc = pages.get(cur).ch;
-                      } else {
-                          String s = prefs.getString("pos_" + key, null);
-                          if (s != null && s.contains(":")) {
-                              try {
-                                  rb = Integer.parseInt(s.substring(0, s.indexOf(':')));
-                                  rc = Integer.parseInt(s.substring(s.indexOf(':') + 1));
-                              } catch (Exception ignore) {
-                              }
-                          }
-                      }
-                      final int fb = rb, fc = rc;
-                      message = "Верстаю…";
-                      invalidate();
-                      new Thread(() -> {
-                          final List<Page> res = paginate(book, opts, w, h, fTop, fBottom, myGen, genRef);
-                          if (res == null) return;
-                          runOnUiThread(() -> {
-                              if (myGen != gen) return;
-                              pages = res;
-                              int idx = 0;
-                              if (fb >= 0) {
-                                  for (int i = 0; i < pages.size(); i++) {
-                                      Page p = pages.get(i);
-                                      if (p.block < fb || (p.block == fb && p.ch <= fc)) idx = i;
-                                      else break;
-                                  }
-                              }
-                              cur = idx;
-                              iCur = iPrev = iNext = -1;
-                              message = pages.isEmpty() ? "Пусто" : null;
-                              invalidate();
-                              updateInfo();
-                          });
-                      }).start();
-                  }
-
-                  void savePos() {
-                      if (pages.isEmpty() || cur >= pages.size()) return;
-                      Page p = pages.get(cur);
-                      prefs.edit().putString("pos_" + key, p.block + ":" + p.ch).apply();
-                  }
-
-                  Bitmap render(int idx) {
-                      int w = getWidth(), h = getHeight();
-                      Bitmap bm = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                      Canvas cv = new Canvas(bm);
-                      cv.drawColor(opts.bg);
-                      Page p = pages.get(idx);
-                      for (Seg s : p.segs) {
-                          cv.save();
-                          float left = opts.ml * opts.density;
-                          int lt = s.lay.getLineTop(s.from);
-                          cv.translate(left, topInset + s.y - lt);
-                          cv.clipRect(0, lt, w, lt + s.h);
-                          s.lay.draw(cv);
-                          cv.restore();
                       }
                       String f = (idx + 1) + " / " + pages.size();
                       foot.setTextAlign(Paint.Align.RIGHT);
