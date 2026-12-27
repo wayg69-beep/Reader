@@ -1005,7 +1005,7 @@ async function openFolder() {
     } }, 'Добавить выбранные');
     body.replaceChildren(
       el('p', { text: `Папка «${cur.name}», найдено книг: ${list0.length}` }),
-      el('div', { class: 'set-actions tight' }, addBtn, el('button', { class: 'btn', onclick: () => checks.forEach((c) => (c.input.checked = true)) }, 'Выбрать все'), el('button', { class: 'btn', onclick: draw }, 'Назад')),
+      el('div', { class: 'set-actions tight' }, addBtn, el('button', { class: 'btn', onclick: () => checks.forEach((c) => (c.input.checked = true)) }, 'Выбрать все'), el('button', { class: 'btn', onclick: draw }, 'Папки и Загрузки')),
       list,
     );
   }
