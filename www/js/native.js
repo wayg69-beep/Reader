@@ -106,3 +106,10 @@ export async function getProgress(name) {
   const r = await call('getProgress', { name });
   return r && typeof r.percent === 'number' && r.percent >= 0 ? r.percent : null;
 }
+
+/** Настройки, изменённые на нативном экране чтения: JSON-массив пар [ключ, значение] или null. */
+export async function getOverrides() {
+  const r = await call('getOverrides');
+  return r && typeof r.json === 'string' ? r.json : null;
+}
+export const clearOverrides = () => call('clearOverrides');

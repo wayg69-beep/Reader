@@ -1037,6 +1037,20 @@ async function openFolder() {
 let nativeOpened = null;
 // Вернулись с нативного экрана чтения: забираем прогресс в библиотеку
 async function syncNative() {
+  if (!NATIVE) return;
+  // настройки, изменённые на нативном экране чтения, возвращаем в общие настройки
+  try {
+    const raw = await native.getOverrides();
+    const list = raw ? JSON.parse(raw) : [];
+    if (Array.isArray(list) && list.length) {
+      for (const pair of list) if (Array.isArray(pair) && typeof pair[0] === 'string') cfg.set(pair[0], pair[1]);
+      cfg.save();
+      applyAll();
+      await native.clearOverrides();
+    }
+  } catch (e) {
+    console.warn('native overrides', e);
+  }
   const rec = nativeOpened;
   if (!rec) return;
   nativeOpened = null;
@@ -1073,6 +1087,8 @@ async function openBook(id) {
         align: String(css('align') || 'justify'),
         keep: !!cfg.g.keepAwake,
         font: String(css('fontFamily') || ''),
+        cfg: JSON.stringify(cfg.effective()),
+        profiles: JSON.stringify(cfg.profiles),
       });
       nativeOpened = rec;
       if (ok) return;
