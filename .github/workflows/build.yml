@@ -1503,8 +1503,8 @@ jobs:
                           s.lay.draw(cv);
                           cv.restore();
                       }
-                      for (int[] bm : bms) {
-                          if (inRange(bm, idx)) {
+                      for (int[] bmk : bms) {
+                          if (inRange(bmk, idx)) {
                               Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
                               rp.setColor(0xFFD33A3A);
                               Path rb = new Path();
