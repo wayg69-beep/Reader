@@ -293,6 +293,7 @@ function commitNow() {
 
 async function updateWakeLock() {
   const want = cfg.g.keepAwake && !readerEl.hidden && document.visibilityState === 'visible';
+  window.FoNative?.keepAwake?.(!!want); // в приложении Android веб-замок экрана может не работать
   try {
     if (want && !state.wake && navigator.wakeLock) {
       state.wake = await navigator.wakeLock.request('screen');

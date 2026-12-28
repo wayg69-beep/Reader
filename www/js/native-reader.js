@@ -151,6 +151,14 @@ function serialize(box, blocks, s) {
       if (img) out.push({ b, s: item.s, img: img.getAttribute('src') });
       if (!text.trim()) return;
     } else if (!text.trim() && !at.length) return;
+    if (s.dropcap && el.tagName === 'P' && /^H[1-3]$/.test(el.previousElementSibling?.tagName || '')) {
+      const cap = /^\s*[\p{P}]*[\p{L}\p{N}][\p{P}]*/u.exec(text);
+      if (cap) {
+        const f = getComputedStyle(el, '::first-letter');
+        const fs = px(f.fontSize);
+        item.dc = [cap[0].length, style(el, false, { sz: fs, w: Number(f.fontWeight) || 700, lh: fs * 0.82, va: 0 })];
+      }
+    }
     Object.assign(item, { t: text, r: runs, br, at });
     out.push(item);
   };
@@ -246,6 +254,9 @@ export class NativeReader extends Reader {
     mo.observe(this.root, { attributes: true, attributeFilter: ['data-menu', 'class'] });
     const note = document.querySelector('#note');
     if (note) mo.observe(note, { attributes: true, attributeFilter: ['hidden'] });
+    // панели выезжают плавно — после движения уточняем, где именно стекло
+    for (const t of ['transitionend', 'animationend']) document.addEventListener(t, () => document.querySelector('#fo-under') && this._clip(), true);
+    window.addEventListener('resize', () => this._under());
   }
 
   _wanted(s) {
@@ -579,22 +590,70 @@ export class NativeReader extends Reader {
   }
 
   // ---------------------------------------------------------------- снимок под стеклом
+  /**
+   * Размытию панелей нужна картинка страницы внутри веба. Она уменьшенная, поэтому показываем её только там,
+   * где её всё равно размывает стекло: вне панелей виден настоящий чёткий текст.
+   */
   _under() {
     clearTimeout(this._underT);
     this._underT = setTimeout(() => {
       const open = this.nat && this._live && !this.selecting &&
         (this.root.dataset.menu === 'open' || !!document.querySelector('#panel-root .panel, #dialog-root > *') || document.querySelector('#note')?.hidden === false);
       let img = document.querySelector('#fo-under');
-      if (!open) return img?.remove();
-      const url = J().snapshot();
-      if (!url) return;
-      if (!img) {
-        img = document.createElement('img');
-        img.id = 'fo-under';
-        img.alt = '';
-        this.stage.prepend(img);
+      if (!open) {
+        this._underKey = '';
+        return img?.remove();
       }
-      img.src = url;
-    }, 60);
+      const key = J().version() + ':' + this.page;
+      if (!img || this._underKey !== key) {
+        const url = J().snapshot();
+        if (!url) return;
+        if (!img) {
+          img = document.createElement('img');
+          img.id = 'fo-under';
+          img.alt = '';
+          img.style.clipPath = 'inset(100%)';
+          this.stage.prepend(img);
+        }
+        img.src = url;
+        this._underKey = key;
+      }
+      this._clip();
+      this._follow(600);
+    }, 30);
+  }
+
+  /** Пока панели едут, обрезка следует за ними. */
+  _follow(ms) {
+    cancelAnimationFrame(this._followRaf);
+    const till = performance.now() + ms;
+    const step = () => {
+      this._clip();
+      if (performance.now() < till) this._followRaf = requestAnimationFrame(step);
+    };
+    this._followRaf = requestAnimationFrame(step);
+  }
+
+  _clip() {
+    const img = document.querySelector('#fo-under');
+    if (!img) return;
+    const base = img.getBoundingClientRect();
+    let path = '';
+    for (const root of [this.root, document.querySelector('#panel-root'), document.querySelector('#dialog-root')]) {
+      if (!root) continue;
+      for (const el of root.querySelectorAll('*')) {
+        const cs = getComputedStyle(el);
+        if (!cs.backdropFilter || cs.backdropFilter === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
+        const q = el.getBoundingClientRect();
+        if (q.width < 2 || q.height < 2) continue;
+        const x = q.left - base.left;
+        const y = q.top - base.top;
+        const r = Math.min(px(cs.borderTopLeftRadius), q.width / 2, q.height / 2);
+        path += `M${x + r} ${y}H${x + q.width - r}A${r} ${r} 0 0 1 ${x + q.width} ${y + r}V${y + q.height - r}` +
+          `A${r} ${r} 0 0 1 ${x + q.width - r} ${y + q.height}H${x + r}A${r} ${r} 0 0 1 ${x} ${y + q.height - r}V${y + r}A${r} ${r} 0 0 1 ${x + r} ${y}Z`;
+      }
+    }
+    const clip = path ? `path("${path}")` : 'inset(100%)';
+    if (img.style.clipPath !== clip) img.style.clipPath = clip;
   }
 }
