@@ -3,6 +3,7 @@ import { $, el, esc, hashBuffer, pct } from './util.js';
 import { library, prefs } from './store.js';
 import { parseBook } from './parsers/index.js';
 import { Reader } from './reader.js';
+import { NativeReader } from './native-reader.js';
 import { cfg } from './config.js';
 import { createSettingsUI } from './settings-ui.js';
 import { colorField } from './colorpicker.js';
@@ -20,7 +21,8 @@ import { STAMPS, UNDERLINES, RINGS, drawPreview } from './doodle.js';
 const state = { rec: null, book: null, menu: false, wake: null };
 
 const readerEl = $('#reader');
-const reader = new Reader({
+// в приложении Android страницы рисует Java (если включено в настройках), всё остальное — то же самое
+const reader = new (window.FoNative ? NativeReader : Reader)({
   root: readerEl,
   stage: $('#stage'),
   viewport: $('#viewport'),
@@ -318,6 +320,7 @@ async function loadUserFonts() {
       await face.load();
       document.fonts.add(face);
       userFonts.list.push({ name, blob: r.blob });
+      reader.addFont?.(name, r.blob);
     }
   } catch {
     /* шрифты необязательны */
@@ -1034,61 +1037,6 @@ async function openFolder() {
   else await draw();
 }
 
-let nativeOpened = null;
-// Вернулись с нативного экрана чтения: забираем прогресс в библиотеку
-async function syncNative() {
-  if (!NATIVE) return;
-  // настройки, изменённые на нативном экране чтения, возвращаем в общие настройки
-  try {
-    const raw = await native.getOverrides();
-    const list = raw ? JSON.parse(raw) : [];
-    if (Array.isArray(list) && list.length) {
-      for (const pair of list) if (Array.isArray(pair) && typeof pair[0] === 'string') cfg.set(pair[0], pair[1]);
-      cfg.save();
-      applyAll();
-      await native.clearOverrides();
-    }
-  } catch (e) {
-    console.warn('native overrides', e);
-  }
-  const rec = nativeOpened;
-  if (!rec) return;
-  nativeOpened = null;
-  const p = await native.getProgress(rec.name);
-  if (p == null || Math.abs(p - (rec.percent || 0)) < 0.0005) return;
-  rec.percent = p;
-  await library.save(rec).catch(() => {});
-  renderLibrary();
-}
-
-/** Цвета интерфейса (из CSS-переменных) для родных окон нативного экрана, в виде JSON. */
-function uiColors() {
-  try {
-    const st = getComputedStyle(document.documentElement);
-    const probe = document.createElement('i');
-    probe.style.display = 'none';
-    document.body.appendChild(probe);
-    const conv = (v, fb) => {
-      probe.style.color = '';
-      probe.style.color = (st.getPropertyValue(v) || '').trim() || fb;
-      const m = getComputedStyle(probe).color.match(/[\d.]+/g) || [];
-      if (m.length < 3) return fb;
-      const a = m.length > 3 ? Number(m[3]) : 1;
-      const h = (n) => Math.round(n).toString(16).padStart(2, '0');
-      return '#' + h(a * 255) + h(+m[0]) + h(+m[1]) + h(+m[2]);
-    };
-    const o = {
-      bg: conv('--ui-bg', '#ff0b0d14'), card: conv('--ui-card', '#ff181b2a'), fg: conv('--ui-fg', '#ffeef0f9'),
-      muted: conv('--ui-muted', '#ff9aa2bd'), line: conv('--ui-line', '#1fffffff'),
-      accent: conv('--accent', '#ff7c6cff'), accent2: conv('--accent2', '#ffb06cff'), accentFg: conv('--accent-fg', '#ffffffff'),
-    };
-    probe.remove();
-    return JSON.stringify(o);
-  } catch (e) {
-    return '{}';
-  }
-}
-
 async function openBook(id) {
   showLoading('Открываю книгу…');
   try {
@@ -1096,33 +1044,6 @@ async function openBook(id) {
     const blob = await library.getFile(id);
     if (!rec || !blob) throw new Error('Файл книги не найден в хранилище');
     const buf = await blob.arrayBuffer();
-    if (NATIVE && cfg.g.nativeRead && /\.fb2(\.zip)?$/i.test(rec.name)) {
-      const css = (k) => cfg.get(k);
-      rec.lastOpen = Date.now();
-      library.save(rec).catch(() => {});
-      const ok = await native.openNative(buf, {
-        name: rec.name,
-        bg: String(css('colorBg')),
-        fg: String(css('colorText')),
-        size: Number(css('fontSize')) || 18,
-        lh: Number(css('lineHeight')) || 1.4,
-        indent: Number(css('indent')) || 0,
-        para: Number(css('para')) || 0,
-        mt: Number(css('marginTop')) || 16,
-        mb: Number(css('marginBottom')) || 16,
-        ml: Number(css('marginLeft')) || 18,
-        mr: Number(css('marginRight')) || 18,
-        align: String(css('align') || 'justify'),
-        keep: !!cfg.g.keepAwake,
-        font: String(css('fontFamily') || ''),
-        cfg: JSON.stringify(cfg.effective()),
-        profiles: JSON.stringify(cfg.profiles),
-        ui: uiColors(),
-      });
-      nativeOpened = rec;
-      if (ok) return;
-      toast('Нативный экран недоступен в этой сборке — открываю обычным способом', 3500);
-    }
     const book = await parseBook(rec.name, buf);
     await startReading(rec, book);
   } catch (e) {
@@ -2144,7 +2065,7 @@ const flush = () => {
 };
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') flush();
-  else { syncNative(); afterAccess(); checkFolder(); }
+  else { afterAccess(); checkFolder(); }
   updateWakeLock();
 });
 window.addEventListener('pagehide', flush);

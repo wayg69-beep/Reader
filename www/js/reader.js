@@ -1650,7 +1650,7 @@ export class Reader {
 
 /** Превращает адреса в тексте (https://…, www.…) в ссылки; текст остаётся прежним, поэтому позиции не сдвигаются. */
 const URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>"«»]+/gi;
-function linkify(root) {
+export function linkify(root) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
     acceptNode: (n) => (!/(https?:\/\/|www\.)/i.test(n.nodeValue) || n.parentElement?.closest('a') ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
   });

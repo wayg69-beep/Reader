@@ -91,25 +91,3 @@ export async function readFile(uri) {
   for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return u8.buffer;
 }
-
-/** Нативный экран чтения FB2: передаём книгу и оформление, Java рисует страницы сама. */
-export async function openNative(buf, opts) {
-  const u8 = new Uint8Array(buf);
-  let bin = '';
-  for (let i = 0; i < u8.length; i += 0x8000) bin += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000));
-  const r = await call('openNative', { ...opts, data: btoa(bin) });
-  return r !== null;
-}
-
-/** Прогресс чтения (0..1) из нативного экрана или null, если его не было. */
-export async function getProgress(name) {
-  const r = await call('getProgress', { name });
-  return r && typeof r.percent === 'number' && r.percent >= 0 ? r.percent : null;
-}
-
-/** Настройки, изменённые на нативном экране чтения: JSON-массив пар [ключ, значение] или null. */
-export async function getOverrides() {
-  const r = await call('getOverrides');
-  return r && typeof r.json === 'string' ? r.json : null;
-}
-export const clearOverrides = () => call('clearOverrides');
