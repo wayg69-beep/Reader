@@ -653,3 +653,11 @@ html[data-swap="1"] #topbar #b-toc { order: 5; }
 /* сплошная прокрутка: соседние главы подклеены к текущей */
 #reader[data-mode="scroll"] #viewport { overflow-anchor: none; }
 #reader[data-mode="scroll"] .book > .prevch, #reader[data-mode="scroll"] .book > .tail { break-before: auto; margin: 0; padding: 0; }
+
+/* ---- нативные страницы Android: веб прозрачный, бумагу и текст под ним рисует Java (js/native-reader.js) ---- */
+.fo-src { display: none !important; }
+html.fo-native, html.fo-native body { background: transparent !important; }
+html.fo-native body::before { display: none !important; }
+html.fo-native #reader { background: transparent !important; }
+html.fo-native #flow, html.fo-native .hl-layer, html.fo-native #b-dd { display: none !important; }
+#fo-under { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
