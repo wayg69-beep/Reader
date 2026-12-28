@@ -1061,6 +1061,34 @@ async function syncNative() {
   renderLibrary();
 }
 
+/** Цвета интерфейса (из CSS-переменных) для родных окон нативного экрана, в виде JSON. */
+function uiColors() {
+  try {
+    const st = getComputedStyle(document.documentElement);
+    const probe = document.createElement('i');
+    probe.style.display = 'none';
+    document.body.appendChild(probe);
+    const conv = (v, fb) => {
+      probe.style.color = '';
+      probe.style.color = (st.getPropertyValue(v) || '').trim() || fb;
+      const m = getComputedStyle(probe).color.match(/[\d.]+/g) || [];
+      if (m.length < 3) return fb;
+      const a = m.length > 3 ? Number(m[3]) : 1;
+      const h = (n) => Math.round(n).toString(16).padStart(2, '0');
+      return '#' + h(a * 255) + h(+m[0]) + h(+m[1]) + h(+m[2]);
+    };
+    const o = {
+      bg: conv('--ui-bg', '#ff0b0d14'), card: conv('--ui-card', '#ff181b2a'), fg: conv('--ui-fg', '#ffeef0f9'),
+      muted: conv('--ui-muted', '#ff9aa2bd'), line: conv('--ui-line', '#1fffffff'),
+      accent: conv('--accent', '#ff7c6cff'), accent2: conv('--accent2', '#ffb06cff'), accentFg: conv('--accent-fg', '#ffffffff'),
+    };
+    probe.remove();
+    return JSON.stringify(o);
+  } catch (e) {
+    return '{}';
+  }
+}
+
 async function openBook(id) {
   showLoading('Открываю книгу…');
   try {
@@ -1089,6 +1117,7 @@ async function openBook(id) {
         font: String(css('fontFamily') || ''),
         cfg: JSON.stringify(cfg.effective()),
         profiles: JSON.stringify(cfg.profiles),
+        ui: uiColors(),
       });
       nativeOpened = rec;
       if (ok) return;
