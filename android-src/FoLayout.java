@@ -1,0 +1,478 @@
+package com.alreader.webreader;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * Вёрстка одной главы в колонки. Чистая Java без Android: все размеры в пикселях устройства.
+ * Строки набираются по измеренной ширине слов, поэтому текст никогда не выходит за колонку
+ * и ничего не обрезается. Смещения в тексте те же, что в веб-читалке (без мягких переносов).
+ */
+final class FoLayout {
+    static final int LEFT = 0, CENTER = 1, RIGHT = 2, JUSTIFY = 3;
+
+    static final class Style {
+        String font = "serif";
+        float size = 20, indent, left, right, mt, mb, lh = 29, ls, ws, va, shR, shX, shY, stW;
+        int weight = 400, color = 0xFF000000, align = JUSTIFY, shC, stC;
+        boolean italic, under, strike, hyph = true, brk, keep;
+    }
+
+    static final class Run {
+        int from, to, style, link = -1;
+    }
+
+    static final class Block {
+        int b = -1, style;
+        String text = "";
+        Run[] runs = new Run[0];
+        int[] br = new int[0];
+        String img;
+        int[] atomOff = new int[0];   // картинки внутри строки: смещение в тексте
+        String[] atomImg = new String[0];
+        float space;                  // высота пустой строки
+    }
+
+    interface Measure {
+        float width(Style s, String t);
+
+        float ascent(Style s);
+
+        float descent(Style s);
+
+        /** {ширина, высота} в пикселях устройства или null, если картинки нет. */
+        float[] image(String key);
+    }
+
+    static final class Frag {
+        int from, to, link = -1;
+        String text = "", img;
+        Style st;
+        float x, w, h;
+    }
+
+    static final class Line {
+        int b = -1, from, to, col;
+        float x, y, h, base, asc, desc;
+        final List<Frag> frags = new ArrayList<>();
+        String img;
+        float iw, ih;
+        Style st;
+    }
+
+    static final class Result {
+        final List<Line> lines = new ArrayList<>();
+        int columns = 1;
+    }
+
+    /** Слово: куски разного оформления, склеенные без пробела. */
+    private static final class Word {
+        final List<Frag> parts = new ArrayList<>();
+        float space;   // ширина пробела перед словом
+        float width;
+        boolean forced; // перед словом принудительный перенос строки
+    }
+
+    // ------------------------------------------------------------------ переносы (как в www/js/hyphen.js)
+    private static final String RU_V = "аеёиоуыэюяАЕЁИОУЫЭЮЯ", RU_SIGN = "ъьйЪЬЙ", EN_V = "aeiouyAEIOUY";
+    private static final String[] EN_SUF = {"ically", "ical", "ally", "ence", "ance", "tion", "sion", "ment", "ness", "able", "ible", "less", "ious", "ing", "ful"};
+
+    static List<Integer> breaks(String w) {
+        List<Integer> out = new ArrayList<>();
+        int a0 = 0;
+        while (a0 < w.length()) {
+            if (!Character.isLetter(w.charAt(a0))) {
+                a0++;
+                continue;
+            }
+            int e = a0;
+            while (e < w.length() && Character.isLetter(w.charAt(e))) e++;
+            String s = w.substring(a0, e);
+            char c0 = s.charAt(0);
+            boolean ru = (c0 >= 'а' && c0 <= 'я') || (c0 >= 'А' && c0 <= 'Я') || c0 == 'ё' || c0 == 'Ё';
+            if (s.length() >= (ru ? 5 : 7)) {
+                for (int p : ru ? breaksRu(s) : breaksEn(s)) out.add(a0 + p);
+            }
+            a0 = e;
+        }
+        for (int i = 1; i < w.length() - 1; i++) {
+            char c = w.charAt(i);
+            if (c == '-' || c == '\u2014' || c == '\u2013') out.add(i + 1);
+        }
+        java.util.Collections.sort(out);
+        return out;
+    }
+
+    private static List<Integer> breaksRu(String w) {
+        int n = w.length();
+        List<Integer> vow = new ArrayList<>();
+        for (int i = 0; i < n; i++) if (RU_V.indexOf(w.charAt(i)) >= 0) vow.add(i);
+        List<Integer> out = new ArrayList<>();
+        for (int k = 0; k + 1 < vow.size(); k++) {
+            int a = vow.get(k), b = vow.get(k + 1), c = b - a - 1, pos;
+            if (c == 0) pos = b;
+            else if (c == 1) pos = RU_SIGN.indexOf(w.charAt(a + 1)) >= 0 ? a + 2 : a + 1;
+            else {
+                pos = a + 2;
+                if (RU_SIGN.indexOf(w.charAt(pos)) >= 0) pos++;
+            }
+            if (pos > a && pos < b + 1 && (pos >= n || RU_SIGN.indexOf(w.charAt(pos)) < 0) && pos >= 2 && n - pos >= 3) out.add(pos);
+        }
+        return out;
+    }
+
+    private static List<Integer> breaksEn(String w) {
+        int n = w.length();
+        List<Integer> out = new ArrayList<>();
+        for (int i = 3; i <= n - 3; i++) {
+            if (w.charAt(i - 1) == w.charAt(i) && EN_V.indexOf(w.charAt(i)) < 0 && EN_V.indexOf(w.charAt(i - 2)) >= 0) out.add(i);
+        }
+        String low = w.toLowerCase(java.util.Locale.ROOT);
+        for (String s : EN_SUF) {
+            if (low.endsWith(s)) {
+                if (s.length() >= 3 && n - s.length() >= 3) out.add(n - s.length());
+                break;
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------------ слова
+    private static boolean isSpace(char c) {
+        return c == ' ' || c == '\n' || c == '\t' || c == '\r' || c == '\f';
+    }
+
+    private static int runAt(Run[] runs, int i) {
+        for (int k = 0; k < runs.length; k++) if (i >= runs[k].from && i < runs[k].to) return k;
+        return -1;
+    }
+
+    private static List<Word> words(Block bl, Style[] styles, Measure m) {
+        List<Word> out = new ArrayList<>();
+        Style base = styles[bl.style];
+        String t = bl.text;
+        int n = t.length(), i = 0, br = 0, at = 0;
+        boolean spaceBefore = false, forced = false;
+        Style spaceStyle = base;
+        Word w = null;
+        while (i <= n) {
+            boolean brHere = br < bl.br.length && bl.br[br] <= i;
+            if (brHere) {
+                br++;
+                w = null;
+                forced = true;
+                spaceBefore = false;
+                continue;
+            }
+            if (at < bl.atomOff.length && bl.atomOff[at] <= i) {
+                float[] sz = m.image(bl.atomImg[at]);
+                if (sz != null && sz[1] > 0) {
+                    Frag f = new Frag();
+                    f.from = f.to = i;
+                    f.img = bl.atomImg[at];
+                    f.st = base;
+                    f.h = base.size;
+                    f.w = sz[0] * base.size / sz[1];
+                    if (w == null) {
+                        w = new Word();
+                        w.space = spaceBefore && !out.isEmpty() ? m.width(spaceStyle, " ") + spaceStyle.ws : 0;
+                        w.forced = forced;
+                        forced = false;
+                        spaceBefore = false;
+                        out.add(w);
+                    }
+                    w.parts.add(f);
+                    w.width += f.w;
+                }
+                at++;
+                continue;
+            }
+            if (i == n) break;
+            if (isSpace(t.charAt(i))) {
+                int r = runAt(bl.runs, i);
+                spaceStyle = r < 0 ? base : styles[bl.runs[r].style];
+                spaceBefore = true;
+                w = null;
+                i++;
+                continue;
+            }
+            int r = runAt(bl.runs, i);
+            int e = i + 1;
+            while (e < n && !isSpace(t.charAt(e)) && runAt(bl.runs, e) == r
+                    && !(br < bl.br.length && bl.br[br] <= e) && !(at < bl.atomOff.length && bl.atomOff[at] <= e)) e++;
+            Frag f = new Frag();
+            f.from = i;
+            f.to = e;
+            f.text = t.substring(i, e);
+            f.st = r < 0 ? base : styles[bl.runs[r].style];
+            f.link = r < 0 ? -1 : bl.runs[r].link;
+            f.w = m.width(f.st, f.text);
+            if (w == null) {
+                w = new Word();
+                w.space = spaceBefore && !out.isEmpty() ? m.width(spaceStyle, " ") + spaceStyle.ws : 0;
+                w.forced = forced;
+                forced = false;
+                spaceBefore = false;
+                out.add(w);
+            }
+            w.parts.add(f);
+            w.width += f.w;
+            i = e;
+        }
+        return out;
+    }
+
+    /** Делит слово после cut символов; hyphen — дописать дефис к первой части. Возвращает {начало, конец}. */
+    private static Word[] split(Word w, int cut, boolean hyphen, Measure m) {
+        Word a = new Word(), b = new Word();
+        a.space = w.space;
+        a.forced = w.forced;
+        int seen = 0;
+        for (Frag f : w.parts) {
+            int len = f.text.length();
+            if (seen + len <= cut) {
+                a.parts.add(f);
+            } else if (seen >= cut) {
+                b.parts.add(f);
+            } else {
+                int k = cut - seen;
+                a.parts.add(piece(f, 0, k, m));
+                b.parts.add(piece(f, k, len, m));
+            }
+            seen += len;
+        }
+        if (hyphen && !a.parts.isEmpty()) {
+            Frag last = a.parts.get(a.parts.size() - 1);
+            if (!last.text.isEmpty()) {
+                char c = last.text.charAt(last.text.length() - 1);
+                if (c != '-' && c != '\u2014' && c != '\u2013') {
+                    Frag h = piece(last, 0, last.text.length(), m);
+                    h.text = last.text + "-";
+                    h.w = m.width(h.st, h.text);
+                    a.parts.set(a.parts.size() - 1, h);
+                }
+            }
+        }
+        for (Frag f : a.parts) a.width += f.w;
+        for (Frag f : b.parts) b.width += f.w;
+        return new Word[]{a, b};
+    }
+
+    private static Frag piece(Frag f, int from, int to, Measure m) {
+        Frag p = new Frag();
+        p.from = f.from + from;
+        p.to = f.from + to;
+        p.text = f.text.substring(from, to);
+        p.st = f.st;
+        p.link = f.link;
+        p.w = m.width(p.st, p.text);
+        return p;
+    }
+
+    private static int length(Word w) {
+        int n = 0;
+        for (Frag f : w.parts) n += f.text.length();
+        return n;
+    }
+
+    // ------------------------------------------------------------------ строки абзаца
+    static List<Line> lines(Block bl, Style[] styles, Measure m, float colW) {
+        Style st = styles[bl.style];
+        List<Word> ws = words(bl, styles, m);
+        List<Line> out = new ArrayList<>();
+        int i = 0;
+        boolean first = true;
+        while (i < ws.size()) {
+            float indent = first && st.align != CENTER && st.align != RIGHT ? st.indent : 0;
+            float avail = Math.max(1, colW - st.left - st.right - indent);
+            List<Word> line = new ArrayList<>();
+            float used = 0;
+            boolean end = true; // последняя строка абзаца или принудительный перенос
+            while (i < ws.size()) {
+                Word w = ws.get(i);
+                if (w.forced && !line.isEmpty()) break;
+                float sp = line.isEmpty() ? 0 : w.space;
+                if (used + sp + w.width <= avail + 0.5f) {
+                    line.add(w);
+                    used += sp + w.width;
+                    i++;
+                    continue;
+                }
+                end = false;
+                int len = length(w);
+                Word[] cut = null;
+                if (st.hyph) {
+                    StringBuilder sb = new StringBuilder();
+                    for (Frag f : w.parts) sb.append(f.text);
+                    List<Integer> pts = breaks(sb.toString());
+                    for (int k = pts.size() - 1; k >= 0; k--) {
+                        Word[] c = split(w, pts.get(k), true, m);
+                        if (used + sp + c[0].width <= avail) {
+                            cut = c;
+                            break;
+                        }
+                    }
+                }
+                if (cut == null && line.isEmpty() && len > 1) {
+                    // слово длиннее колонки (адрес, длинная цепочка): режем по буквам, но не обрезаем
+                    int lo = 1, hi = len - 1;
+                    while (lo < hi) {
+                        int mid = (lo + hi + 1) / 2;
+                        if (split(w, mid, false, m)[0].width <= avail) lo = mid;
+                        else hi = mid - 1;
+                    }
+                    cut = split(w, lo, false, m);
+                }
+                if (cut != null) {
+                    line.add(cut[0]);
+                    used += sp + cut[0].width;
+                    ws.set(i, cut[1]);
+                } else if (line.isEmpty()) {
+                    line.add(w);
+                    used += w.width;
+                    i++;
+                }
+                break;
+            }
+            if (i >= ws.size()) end = true;
+            else if (ws.get(i).forced) end = true;
+            out.add(build(bl, st, line, used, avail, indent, end, m));
+            first = false;
+        }
+        return out;
+    }
+
+    private static Line build(Block bl, Style st, List<Word> line, float used, float avail, float indent, boolean end, Measure m) {
+        Line l = new Line();
+        l.b = bl.b;
+        l.st = st;
+        int gaps = 0;
+        for (int k = 1; k < line.size(); k++) if (line.get(k).space > 0) gaps++;
+        float extra = 0, x = st.left + indent;
+        if (st.align == JUSTIFY && !end && gaps > 0) extra = Math.max(0, avail - used) / gaps;
+        else if (st.align == CENTER) x += Math.max(0, avail - used) / 2;
+        else if (st.align == RIGHT) x += Math.max(0, avail - used);
+        l.x = x;
+        float asc = m.ascent(st), desc = m.descent(st), h = st.lh;
+        for (int k = 0; k < line.size(); k++) {
+            Word w = line.get(k);
+            if (k > 0 && w.space > 0) x += w.space + extra;
+            for (Frag f : w.parts) {
+                f.x = x;
+                x += f.w;
+                l.frags.add(f);
+                if (f.st != st && f.st.va == 0) {
+                    asc = Math.max(asc, m.ascent(f.st));
+                    desc = Math.max(desc, m.descent(f.st));
+                    h = Math.max(h, st.lh * f.st.size / st.size);
+                }
+            }
+        }
+        l.asc = asc;
+        l.desc = desc;
+        l.h = h;
+        l.base = (h - asc - desc) / 2 + asc;
+        if (!l.frags.isEmpty()) {
+            l.from = l.frags.get(0).from;
+            l.to = l.frags.get(l.frags.size() - 1).to;
+        }
+        return l;
+    }
+
+    // ------------------------------------------------------------------ колонки
+    static Result layout(List<Block> blocks, Style[] styles, Measure m, float colW, float colH, int perPage, boolean hang) {
+        Result r = new Result();
+        int col = 0;
+        float y = 0, prevMb = 0;
+        for (int bi = 0; bi < blocks.size(); bi++) {
+            Block bl = blocks.get(bi);
+            Style st = styles[bl.style];
+            if (bl.space > 0) {
+                if (y > 0) y += bl.space;
+                continue;
+            }
+            if (st.brk && (y > 0 || col % perPage != 0)) {
+                col = (col / perPage + 1) * perPage;
+                y = 0;
+            }
+            List<Line> ls;
+            if (bl.img != null) {
+                float[] sz = m.image(bl.img);
+                if (sz == null || sz[0] <= 0 || sz[1] <= 0) continue;
+                float k = Math.min(1f, Math.min(colW / sz[0], (colH - 6) / sz[1]));
+                Line l = new Line();
+                l.b = bl.b;
+                l.st = st;
+                l.img = bl.img;
+                l.iw = sz[0] * k;
+                l.ih = sz[1] * k;
+                l.h = l.ih;
+                l.x = (colW - l.iw) / 2;
+                ls = new ArrayList<>();
+                ls.add(l);
+            } else {
+                ls = lines(bl, styles, m, colW);
+            }
+            if (ls.isEmpty()) continue;
+            float gap = y > 0 ? Math.max(prevMb, st.mt) : 0;
+            float total = 0;
+            for (Line l : ls) total += l.h;
+            // заголовок не остаётся один внизу колонки
+            if (st.keep && y > 0 && y + gap + total + st.lh * 3 > colH && total + st.lh * 3 <= colH) {
+                col++;
+                y = 0;
+                gap = 0;
+            }
+            y += gap;
+            int n = ls.size();
+            for (int i = 0; i < n; i++) {
+                Line l = ls.get(i);
+                boolean over = y + l.h > colH + 0.5f;
+                if (!hang && !over && y > 0 && n > 1) {
+                    boolean lonelyFirst = i == 0 && y + l.h + ls.get(1).h > colH;
+                    boolean lonelyLast = i == n - 2 && i > 1 && y + l.h + ls.get(n - 1).h > colH;
+                    over = lonelyFirst || lonelyLast;
+                }
+                if (over && y > 0) {
+                    col++;
+                    y = 0;
+                }
+                l.col = col;
+                l.y = y;
+                y += l.h;
+                r.lines.add(l);
+            }
+            prevMb = st.mb;
+        }
+        r.columns = r.lines.isEmpty() ? 1 : r.lines.get(r.lines.size() - 1).col + 1;
+        return r;
+    }
+
+    // ------------------------------------------------------------------ позиции
+    /** Координата x (внутри колонки) для смещения off в строке. */
+    static float xAt(Line l, int off, Measure m) {
+        float x = l.x;
+        for (Frag f : l.frags) {
+            if (off <= f.from) return f.x;
+            if (off < f.to) return f.x + m.width(f.st, f.text.substring(0, Math.min(off - f.from, f.text.length())));
+            x = f.x + f.w;
+        }
+        return x;
+    }
+
+    /** Смещение в блоке под точкой x строки. */
+    static int offAt(Line l, float x, Measure m) {
+        if (l.frags.isEmpty()) return l.from;
+        for (Frag f : l.frags) {
+            if (x < f.x) return f.from;
+            if (x <= f.x + f.w) {
+                int n = f.to - f.from;
+                for (int i = 1; i <= n; i++) {
+                    if (f.x + m.width(f.st, f.text.substring(0, i)) > x) return f.from + i - 1;
+                }
+                return f.to;
+            }
+        }
+        return l.to;
+    }
+}
