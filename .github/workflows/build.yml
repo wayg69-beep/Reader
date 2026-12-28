@@ -304,6 +304,7 @@ jobs:
                   i.putExtra("font", call.getString("font", ""));
                   i.putExtra("cfg", call.getString("cfg", "{}"));
                   i.putExtra("profiles", call.getString("profiles", "[]"));
+                  i.putExtra("ui", call.getString("ui", "{}"));
                   new Thread(() -> {
                       try {
                           byte[] bytes = Base64.decode(data, Base64.DEFAULT);
@@ -527,8 +528,17 @@ jobs:
           import android.text.style.ForegroundColorSpan;
           import android.util.Base64;
           import android.view.ScaleGestureDetector;
-          import android.app.AlertDialog;
           import android.app.Dialog;
+          import android.util.DisplayMetrics;
+          import android.view.Window;
+          import android.widget.Button;
+          import android.widget.Switch;
+          import android.view.ViewGroup;
+          import android.widget.ArrayAdapter;
+          import android.widget.ListView;
+          import android.graphics.drawable.ColorDrawable;
+          import android.graphics.drawable.GradientDrawable;
+          import android.content.DialogInterface;
           import android.view.KeyEvent;
           import android.widget.EditText;
           import android.widget.Toast;
@@ -921,23 +931,33 @@ jobs:
                   }
               }
 
-              static Typeface asset(Context c, String name) {
+              static final java.util.HashMap<String, Typeface> TF_CACHE = new java.util.HashMap<>();
+
+              static synchronized Typeface asset(Context c, String name) {
                   if (name == null) return null;
+                  String ck = "a:" + name;
+                  if (TF_CACHE.containsKey(ck)) return TF_CACHE.get(ck);
+                  Typeface r = null;
                   try {
-                      return Typeface.createFromAsset(c.getAssets(), "nfonts/" + name + ".ttf");
+                      r = Typeface.createFromAsset(c.getAssets(), "nfonts/" + name + ".ttf");
                   } catch (Throwable e) {
-                      return null;
                   }
+                  TF_CACHE.put(ck, r);
+                  return r;
               }
 
               /** Те же шрифты, что в веб-читалке (в сборке они переводятся из WOFF в TTF). */
-              static Typeface variable(Context c, String name, int wght) {
+              static synchronized Typeface variable(Context c, String name, int wght) {
                   if (name == null || Build.VERSION.SDK_INT < 26) return null;
+                  String ck = "v:" + name + ":" + wght;
+                  if (TF_CACHE.containsKey(ck)) return TF_CACHE.get(ck);
+                  Typeface r = null;
                   try {
-                      return new Typeface.Builder(c.getAssets(), "nfonts/" + name + ".ttf").setFontVariationSettings("'wght' " + wght).build();
+                      r = new Typeface.Builder(c.getAssets(), "nfonts/" + name + ".ttf").setFontVariationSettings("'wght' " + wght).build();
                   } catch (Throwable e) {
-                      return null;
                   }
+                  TF_CACHE.put(ck, r);
+                  return r;
               }
 
               static FontSet loadFonts(Context c, String css, int weight, boolean bold, boolean italic) {
@@ -1117,7 +1137,7 @@ jobs:
 
                   int bodyColor = (o.fg & 0x00ffffff) | (Math.round(255 * o.alpha) << 24);
                   int headColor = o.head != 0 ? o.head : bodyColor;
-                  TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+                  TextPaint body = new TextPaint(Paint.ANTI_ALIAS_FLAG | Paint.SUBPIXEL_TEXT_FLAG | Paint.LINEAR_TEXT_FLAG);
                   body.setTypeface(o.fonts.reg);
                   body.setTextSize(o.size * d);
                   body.setColor(bodyColor);
@@ -1148,8 +1168,8 @@ jobs:
                   }
                   for (TextPaint tp : all) {
                       if (loc != null) tp.setTextLocale(loc);
-                      tp.setLetterSpacing(o.letter);
-                      if (Build.VERSION.SDK_INT >= 29) tp.setWordSpacing(o.word * tp.getTextSize());
+                      if (o.letter != 0f) tp.setLetterSpacing(o.letter);
+                      if (Build.VERSION.SDK_INT >= 29 && o.word != 0f) tp.setWordSpacing(o.word * tp.getTextSize());
                   }
                   int lineH = Math.round(body.getFontSpacing() * o.lh);
                   Layout.Alignment bodyAlign = o.align.equals("right") ? Layout.Alignment.ALIGN_OPPOSITE
@@ -1240,7 +1260,7 @@ jobs:
                               .setAlignment(al)
                               .setIncludePad(false)
                               .setLineSpacing(0f, b.type == T_TITLE ? 1.2f : o.lh)
-                              .setBreakStrategy(Layout.BREAK_STRATEGY_HIGH_QUALITY)
+                              .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
                               .setHyphenationFrequency(o.hyph ? Layout.HYPHENATION_FREQUENCY_FULL : Layout.HYPHENATION_FREQUENCY_NONE);
                       if (Build.VERSION.SDK_INT >= 26) {
                           sb.setJustificationMode(justify ? Layout.JUSTIFICATION_MODE_INTER_WORD : Layout.JUSTIFICATION_MODE_NONE);
@@ -1332,6 +1352,7 @@ jobs:
                       profilesJson = new JSONArray(ex.getString("profiles", "[]"));
                   } catch (Exception ignore) {
                   }
+                  loadUi(ex.getString("ui", "{}"));
                   applyCfg();
                   syncBrightness();
                   applyBrightness();
@@ -1629,8 +1650,252 @@ jobs:
                   return b;
               }
 
-              AlertDialog.Builder dlg() {
-                  return new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+              // ---- цвета интерфейса приложения для родных окон
+              int uiBg = 0xF20B0D14, uiFg = 0xFFEEF0F9, uiMuted = 0xFF9AA2BD, uiLine = 0x1FFFFFFF, uiAcc = 0xFF7C6CFF, uiAcc2 = 0xFFB06CFF, uiAccFg = 0xFFFFFFFF;
+
+              static int parseArgb(String v, int def) {
+                  try {
+                      return Color.parseColor(v);
+                  } catch (Exception e) {
+                      return def;
+                  }
+              }
+
+              void loadUi(String json) {
+                  try {
+                      JSONObject u = new JSONObject(json);
+                      uiBg = (parseArgb(u.optString("bg", ""), 0xFF0B0D14) & 0x00FFFFFF) | 0xF2000000;
+                      uiFg = parseArgb(u.optString("fg", ""), uiFg);
+                      uiMuted = parseArgb(u.optString("muted", ""), uiMuted);
+                      uiLine = parseArgb(u.optString("line", ""), uiLine);
+                      uiAcc = parseArgb(u.optString("accent", ""), uiAcc);
+                      uiAcc2 = parseArgb(u.optString("accent2", ""), uiAcc2);
+                      uiAccFg = parseArgb(u.optString("accentFg", ""), uiAccFg);
+                  } catch (Exception ignore) {
+                  }
+              }
+
+              /** Красит готовое содержимое окна: текст, поля, ползунки, переключатели. */
+              void restyle(View v) {
+                  if (v instanceof EditText) {
+                      ((EditText) v).setTextColor(uiFg);
+                      ((EditText) v).setHintTextColor(uiMuted);
+                  } else if (v instanceof TextView && !(v instanceof Button)) {
+                      TextView t = (TextView) v;
+                      float sp = t.getTextSize() / getResources().getDisplayMetrics().scaledDensity;
+                      t.setTextColor(sp <= 13.5f ? uiMuted : uiFg);
+                  }
+                  if (v instanceof SeekBar) {
+                      SeekBar sb = (SeekBar) v;
+                      android.content.res.ColorStateList c = android.content.res.ColorStateList.valueOf(uiAcc);
+                      sb.setProgressTintList(c);
+                      sb.setThumbTintList(c);
+                      sb.setSecondaryProgressTintList(c);
+                  }
+                  if (v instanceof Switch) {
+                      Switch sw = (Switch) v;
+                      int[][] st = {{android.R.attr.state_checked}, {}};
+                      sw.setThumbTintList(new android.content.res.ColorStateList(st, new int[]{uiAcc, uiMuted}));
+                      sw.setTrackTintList(new android.content.res.ColorStateList(st, new int[]{(uiAcc & 0x00FFFFFF) | 0x66000000, uiLine}));
+                  }
+                  if (v instanceof ViewGroup) {
+                      ViewGroup g = (ViewGroup) v;
+                      for (int i = 0; i < g.getChildCount(); i++) restyle(g.getChildAt(i));
+                  }
+              }
+
+              /** Окно в стиле приложения (стекло, скругления, акцентные кнопки) с тем же набором вызовов, что у AlertDialog.Builder. */
+              final class Sheet {
+                  String title;
+                  CharSequence message;
+                  String[] items;
+                  DialogInterface.OnClickListener itemL;
+                  View custom;
+                  String pos, neg, neu;
+                  DialogInterface.OnClickListener posL, negL, neuL;
+                  DialogInterface.OnDismissListener dismissL;
+                  boolean peek;
+                  Dialog dialog;
+                  ListView list;
+
+                  Sheet setTitle(CharSequence t) {
+                      title = String.valueOf(t);
+                      return this;
+                  }
+
+                  Sheet setMessage(CharSequence m) {
+                      message = m;
+                      return this;
+                  }
+
+                  Sheet setItems(String[] it, DialogInterface.OnClickListener l) {
+                      items = it;
+                      itemL = l;
+                      return this;
+                  }
+
+                  Sheet setView(View v) {
+                      custom = v;
+                      return this;
+                  }
+
+                  Sheet setPositiveButton(String t, DialogInterface.OnClickListener l) {
+                      pos = t;
+                      posL = l;
+                      return this;
+                  }
+
+                  Sheet setNegativeButton(String t, DialogInterface.OnClickListener l) {
+                      neg = t;
+                      negL = l;
+                      return this;
+                  }
+
+                  Sheet setNeutralButton(String t, DialogInterface.OnClickListener l) {
+                      neu = t;
+                      neuL = l;
+                      return this;
+                  }
+
+                  Sheet setOnDismissListener(DialogInterface.OnDismissListener l) {
+                      dismissL = l;
+                      return this;
+                  }
+
+                  /** Окно у нижнего края без затемнения: страница выше видна и меняется сразу. */
+                  Sheet peek() {
+                      peek = true;
+                      return this;
+                  }
+
+                  ListView getListView() {
+                      return list;
+                  }
+
+                  TextView button(String text, boolean primary, final DialogInterface.OnClickListener l) {
+                      TextView b = new TextView(NativeReaderActivity.this);
+                      b.setText(text);
+                      b.setGravity(Gravity.CENTER);
+                      b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
+                      b.setTypeface(Typeface.DEFAULT_BOLD);
+                      b.setPadding(dp(18), dp(9), dp(18), dp(9));
+                      GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, primary ? new int[]{uiAcc, uiAcc2} : new int[]{0x00000000, 0x00000000});
+                      g.setCornerRadius(dp(22));
+                      if (!primary) g.setStroke(Math.max(1, dp(1)), uiLine);
+                      b.setBackground(g);
+                      b.setTextColor(primary ? uiAccFg : uiFg);
+                      LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+                      lp.setMargins(dp(4), 0, 0, 0);
+                      b.setLayoutParams(lp);
+                      b.setOnClickListener(v -> {
+                          if (l != null) l.onClick(dialog, 0);
+                          dialog.dismiss();
+                      });
+                      return b;
+                  }
+
+                  Sheet create() {
+                      final Dialog d = new Dialog(NativeReaderActivity.this);
+                      dialog = d;
+                      d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+                      LinearLayout root = new LinearLayout(NativeReaderActivity.this);
+                      root.setOrientation(LinearLayout.VERTICAL);
+                      GradientDrawable bg = new GradientDrawable();
+                      bg.setColor(uiBg);
+                      bg.setCornerRadius(dp(22));
+                      bg.setStroke(Math.max(1, dp(1)), uiLine);
+                      root.setBackground(bg);
+                      root.setPadding(dp(18), dp(16), dp(18), dp(12));
+                      if (title != null) {
+                          TextView t = new TextView(NativeReaderActivity.this);
+                          t.setText(title);
+                          t.setTextColor(uiFg);
+                          t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+                          t.setTypeface(Typeface.DEFAULT_BOLD);
+                          t.setPadding(dp(2), 0, dp(2), dp(8));
+                          root.addView(t);
+                      }
+                      if (message != null) {
+                          TextView m = new TextView(NativeReaderActivity.this);
+                          m.setText(message);
+                          m.setTextColor(uiFg);
+                          m.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+                          m.setPadding(dp(2), dp(2), dp(2), dp(8));
+                          ScrollView ms = new ScrollView(NativeReaderActivity.this);
+                          ms.addView(m);
+                          root.addView(ms, new LinearLayout.LayoutParams(-1, 0, 1f));
+                      }
+                      if (items != null) {
+                          final ListView lv = new ListView(NativeReaderActivity.this);
+                          list = lv;
+                          lv.setDivider(new ColorDrawable(uiLine));
+                          lv.setDividerHeight(Math.max(1, dp(1)));
+                          lv.setSelector(new ColorDrawable((uiAcc & 0x00FFFFFF) | 0x33000000));
+                          lv.setAdapter(new ArrayAdapter<String>(NativeReaderActivity.this, android.R.layout.simple_list_item_1, items) {
+                              @Override
+                              public View getView(int pos2, View cv2, ViewGroup parent) {
+                                  TextView t = (TextView) super.getView(pos2, cv2, parent);
+                                  t.setTextColor(uiFg);
+                                  t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+                                  t.setPadding(dp(6), dp(13), dp(6), dp(13));
+                                  return t;
+                              }
+                          });
+                          lv.setOnItemClickListener((pa, vw, i, id) -> {
+                              d.dismiss();
+                              if (itemL != null) itemL.onClick(d, i);
+                          });
+                          root.addView(lv, new LinearLayout.LayoutParams(-1, 0, 1f));
+                      }
+                      if (custom != null) {
+                          restyle(custom);
+                          root.addView(custom, new LinearLayout.LayoutParams(-1, 0, 1f));
+                      }
+                      if (pos != null || neg != null || neu != null) {
+                          LinearLayout row = new LinearLayout(NativeReaderActivity.this);
+                          row.setOrientation(LinearLayout.HORIZONTAL);
+                          row.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+                          row.setPadding(0, dp(10), 0, 0);
+                          if (neu != null) row.addView(button(neu, false, neuL));
+                          if (neg != null) row.addView(button(neg, false, negL));
+                          if (pos != null) row.addView(button(pos, true, posL));
+                          root.addView(row);
+                      }
+                      d.setContentView(root);
+                      d.setOnDismissListener(dismissL);
+                      Window w = d.getWindow();
+                      w.setBackgroundDrawable(new ColorDrawable(0));
+                      DisplayMetrics dm = getResources().getDisplayMetrics();
+                      int ww = Math.min(Math.round(dm.widthPixels * 0.92f), dp(520));
+                      int hh = Math.round(dm.heightPixels * (peek ? 0.5f : 0.82f));
+                      if (items == null && custom == null) hh = WindowManager.LayoutParams.WRAP_CONTENT;
+                      w.setLayout(ww, hh);
+                      if (peek) {
+                          w.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
+                          w.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+                          WindowManager.LayoutParams wl = w.getAttributes();
+                          wl.y = dp(8);
+                          w.setAttributes(wl);
+                      } else {
+                          w.setDimAmount(0.45f);
+                      }
+                      return this;
+                  }
+
+                  void show() {
+                      if (dialog == null) create();
+                      dialog.show();
+                      // окно показывается в режиме без системных панелей, как и сама читалка
+                      try {
+                          Window w = dialog.getWindow();
+                          w.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+                      } catch (Throwable ignore) {
+                      }
+                  }
+              }
+
+              Sheet dlg() {
+                  return new Sheet();
               }
 
               void hideBars() {
@@ -1654,7 +1919,7 @@ jobs:
                       if (pg != null && (Integer) t[1] <= pg.block) curItem = i;
                   }
                   final int fci = curItem;
-                  AlertDialog d = dlg().setTitle("Оглавление").setItems(items, (dd, w) -> {
+                  Sheet d = dlg().setTitle("Оглавление").setItems(items, (dd, w) -> {
                       hideBars();
                       view.jumpTo((Integer) book.toc.get(w)[1], 0);
                   }).create();
@@ -1959,9 +2224,23 @@ jobs:
               // ---- окно настроек: разделы и строки
               final boolean[] lookDirty = new boolean[1];
 
+              final Runnable liveApply = new Runnable() {
+                  @Override
+                  public void run() {
+                      if (!lookDirty[0] || view == null) return;
+                      lookDirty[0] = false;
+                      applyCfg();
+                      view.repaginate();
+                  }
+              };
+
               void setCfg(String key, Object val) {
                   cfg.set(key, val);
                   lookDirty[0] = true;
+                  if (view != null) {
+                      view.removeCallbacks(liveApply);
+                      view.postDelayed(liveApply, 350);
+                  }
                   if (key.equals("brightness")) {
                       syncBrightness();
                       applyBrightness();
@@ -2082,7 +2361,7 @@ jobs:
                       sw.setOnClickListener(v -> et.setText(hex));
                       row.addView(sw);
                   }
-                  AlertDialog.Builder bd = dlg().setTitle(label).setView(box).setPositiveButton("Готово", (dd, w) -> {
+                  Sheet bd = dlg().setTitle(label).setView(box).setPositiveButton("Готово", (dd, w) -> {
                       String t = et.getText().toString().trim();
                       try {
                           Color.parseColor(t);
@@ -2302,7 +2581,7 @@ jobs:
                   }
                   ScrollView sv = new ScrollView(this);
                   sv.addView(box);
-                  AlertDialog d = dlg().setTitle(title).setView(sv).setPositiveButton("Готово", null).create();
+                  Sheet d = dlg().peek().setTitle(title).setView(sv).setPositiveButton("Готово", null).create();
                   d.setOnDismissListener(dd -> {
                       if (lookDirty[0]) {
                           applyCfg();
@@ -2727,7 +3006,7 @@ jobs:
                           cv.save();
                           int lt = s.lay.getLineTop(s.from);
                           cv.translate(left + s.x, topInset + s.y - lt);
-                          cv.clipRect(0, lt, w, lt + s.h);
+                          cv.clipRect(0, lt, s.cw, lt + s.h);
                           int segA = s.lay.getLineStart(s.from), segB = s.lay.getLineEnd(s.to - 1);
                           for (Hl hl : hls) {
                               if (hl.b != s.block) continue;
