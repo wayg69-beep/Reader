@@ -152,9 +152,11 @@ public class FoCurl extends TextureView implements TextureView.SurfaceTextureLis
             height = a.getHeight() / unit;
             two = spread;
             spine = spread ? (mirror ? width - spineX : spineX) : 0;
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture(a));
+            // сначала загружаем обе (загрузка переключает слот), и только потом раскладываем по слотам
+            int ta = texture(a);
             int tb = texture(b);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ta);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, tb);
             GLES20.glUniform2f(u.get("S"), width, height);
