@@ -247,7 +247,7 @@ export class NativeReader extends Reader {
 
     // стеклу нужна картинка под ним: пока открыто меню или панель, кладём в веб снимок страницы
     const mo = new MutationObserver(() => this._under());
-    for (const [sel, opts] of [['#panel-root', { childList: true }], ['#dialog-root', { childList: true }]]) {
+    for (const [sel, opts] of [['#panel-root', { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] }], ['#dialog-root', { childList: true }]]) {
       const n = document.querySelector(sel);
       if (n) mo.observe(n, opts);
     }
@@ -298,7 +298,7 @@ export class NativeReader extends Reader {
     this._paperSeq = (this._paperSeq || 0) + 1;
     J().close();
     document.documentElement.classList.remove('fo-native');
-    document.querySelector('#fo-under')?.remove();
+    this._dropUnder();
   }
 
   setSettings(s) {
@@ -416,6 +416,13 @@ export class NativeReader extends Reader {
   async showChapter(ch, opts = {}) {
     if (!this.nat) return super.showChapter(ch, opts);
     const token = ++this._token;
+    if (!opts.flip && this._live) {
+      // переход из содержания и т.п.: снимок старой страницы убираем и даём вебу это нарисовать,
+      // иначе на время загрузки главы он остаётся на месте закрытой панели
+      this._dropUnder();
+      await new Promise((res) => requestAnimationFrame(() => setTimeout(res)));
+      if (token !== this._token) return;
+    }
     const html = await this.book.getChapter(ch);
     if (token !== this._token) return;
     const box = this._box(html);
@@ -506,6 +513,7 @@ export class NativeReader extends Reader {
     if (!this._live) return;
     p = clamp(p, 0, this.pages - 1);
     const from = this.page;
+    if (from !== p) this._dropUnder();
     this.page = p;
     J().show(p, animate && from !== p ? this.s.animation : 'none', p > from);
     this._at = JSON.parse(J().first(p));
@@ -594,16 +602,27 @@ export class NativeReader extends Reader {
    * Размытию панелей нужна картинка страницы внутри веба. Она уменьшенная, поэтому показываем её только там,
    * где её всё равно размывает стекло: вне панелей виден настоящий чёткий текст.
    */
+  _dropUnder() {
+    clearTimeout(this._underT);
+    cancelAnimationFrame(this._followRaf);
+    this._underKey = '';
+    document.querySelector('#fo-under')?.remove();
+  }
+
+  /** Есть ли сейчас стекло поверх страницы. Уезжающая панель и «глазик» не в счёт. */
+  _glassOpen() {
+    return this.nat && this._live && !this.selecting &&
+      (this.root.dataset.menu === 'open' || !!document.querySelector('#panel-root .panel.in:not(.peek), #panel-root .panel.modal, #dialog-root > *') || document.querySelector('#note')?.hidden === false);
+  }
+
   _under() {
     clearTimeout(this._underT);
+    // закрытие — сразу, не откладывая: следом может начаться тяжёлая загрузка
+    if (!this._glassOpen()) return this._dropUnder();
+    this._clip();
     this._underT = setTimeout(() => {
-      const open = this.nat && this._live && !this.selecting &&
-        (this.root.dataset.menu === 'open' || !!document.querySelector('#panel-root .panel, #dialog-root > *') || document.querySelector('#note')?.hidden === false);
+      if (!this._glassOpen()) return this._dropUnder();
       let img = document.querySelector('#fo-under');
-      if (!open) {
-        this._underKey = '';
-        return img?.remove();
-      }
       const key = J().version() + ':' + this.page;
       if (!img || this._underKey !== key) {
         const url = J().snapshot();
@@ -642,6 +661,7 @@ export class NativeReader extends Reader {
     for (const root of [this.root, document.querySelector('#panel-root'), document.querySelector('#dialog-root')]) {
       if (!root) continue;
       for (const el of root.querySelectorAll('*')) {
+        if (el.closest('.panel:not(.in):not(.modal), .panel.peek')) continue;
         const cs = getComputedStyle(el);
         if (!cs.backdropFilter || cs.backdropFilter === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') continue;
         const q = el.getBoundingClientRect();
