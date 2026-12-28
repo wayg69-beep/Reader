@@ -17,8 +17,11 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.util.Base64;
 import android.view.View;
+import android.view.WindowManager;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 import android.webkit.JavascriptInterface;
@@ -80,18 +83,67 @@ public class FoPage extends View {
     private final Paint img = new Paint(Paint.FILTER_BITMAP_FLAG);
 
     // анимация листания
-    private Bitmap held, animA, animB, halfA, halfB;
+    private Bitmap held, animA, animB;
+    private boolean holding; // held запомнен перед сменой главы
     private String animKind = "none";
     private float prog;
     private boolean fwd;
     private ValueAnimator anim;
     private int animSeq;
 
-    public FoPage(Activity a, WebView w) {
+    private final FoCurl turn; // слой с загибом листа (над этим видом)
+
+    // готовые картинки страниц: соседние рисуются заранее, чтобы листание начиналось сразу
+    private final LinkedHashMap<Integer, Bitmap> pics = new LinkedHashMap<Integer, Bitmap>(8, .75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<Integer, Bitmap> e) {
+            return size() > 3;
+        }
+    };
+    private final Handler later;
+    private int version;
+    private String lastMarks = "", lastHits = "[]";
+
+    public FoPage(Activity a, WebView w, FoCurl curl) {
         super(a);
         act = a;
         web = w;
+        turn = curl;
+        HandlerThread t = new HandlerThread("fo-pages");
+        t.start();
+        later = new Handler(t.getLooper());
         setVisibility(INVISIBLE);
+    }
+
+    private Bitmap picture(int pg) {
+        Bitmap b = pics.get(pg);
+        if (b != null && (b.getWidth() != getWidth() || b.getHeight() != getHeight())) b = null;
+        if (b == null) {
+            b = snap(pg);
+            pics.put(pg, b);
+        }
+        return b;
+    }
+
+    /** Нарисованное изменилось: старые картинки не годятся. */
+    private void stale() {
+        version++;
+        pics.clear();
+        turn.drop();
+        prefetch(120);
+    }
+
+    private void prefetch(long delay) {
+        later.removeCallbacksAndMessages(null);
+        later.postDelayed(() -> {
+            for (int d : new int[]{1, -1, 0}) {
+                synchronized (lock) {
+                    int pg = page + d;
+                    if (!on || getWidth() <= 0 || pg < 0 || pg >= pageCount()) continue;
+                    turn.prep(picture(pg));
+                }
+            }
+        }, delay);
     }
 
     // ---------------------------------------------------------------- шрифты и измерение
@@ -259,6 +311,11 @@ public class FoPage extends View {
                     b.atomOff[k] = at.getJSONArray(k).getInt(0);
                     b.atomImg[k] = at.getJSONArray(k).getString(1);
                 }
+            }
+            JSONArray dc = o.optJSONArray("dc");
+            if (dc != null) {
+                b.dropLen = dc.getInt(0);
+                b.dropStyle = dc.getInt(1);
             }
             if (o.has("sp")) b.space = -1; // высота берётся из стиля после разбора
             out.add(b);
@@ -457,7 +514,9 @@ public class FoPage extends View {
                 return;
             }
             if (animA == null || animB == null) {
-                drawPage(cv, page, w, h);
+                Bitmap ready = pics.get(page);
+                if (ready != null && ready.getWidth() == w && ready.getHeight() == h) cv.drawBitmap(ready, 0, 0, null);
+                else drawPage(cv, page, w, h);
                 return;
             }
             Bitmap from = animA, to = animB;
@@ -471,83 +530,68 @@ public class FoPage extends View {
                 cv.drawBitmap(from, d, 0, null);
                 cv.drawBitmap(to, d + (fwd ? w : -w), 0, null);
             } else {
-                // «как в книге»: вперёд лист уходит с прежней страницы, назад — возвращается на неё
-                Bitmap earlier = fwd ? from : to, later = fwd ? to : from;
-                curl(cv, earlier, later, fwd ? prog : 1 - prog, "flip".equals(animKind), w, h);
+                // плоский лист: вперёд уходит с прежней страницы, назад — возвращается на неё
+                flat(cv, fwd ? from : to, fwd ? to : from, fwd ? prog : 1 - prog, w, h);
             }
         }
     }
 
-    /** Лист с изгибом: точки правее линии сгиба наматываются на цилиндр. */
-    private void curl(Canvas cv, Bitmap a, Bitmap b, float p, boolean bent, int w, int h) {
+    /**
+     * Плоский лист (анимация «flip1»), как в вебе: лист поворачивается вокруг корешка с перспективой,
+     * вперёд на него — тень. a — ранняя страница, b — поздняя, p — 0..1.
+     */
+    private void flat(Canvas cv, Bitmap a, Bitmap b, float p, int w, int h) {
         boolean spread = perPage == 2;
-        float spine = spread ? w / 2f : 0;
+        float spine = spread ? originX() + vx + vw / 2 : 0;
         float leaf = w - spine;
-        float r = bent ? Math.max(1, leaf * .13f * (float) Math.sin(Math.PI * Math.min(.95f, Math.max(.05f, p)))) : 1;
-        // сгиб идёт от правого края к корешку (разворот) или за левый край (одна колонка)
-        float end = spread ? spine : -(float) Math.PI * r / 2 - r;
-        float fold = w + (end - w) * p;
+        double deg = Math.PI * p;
+        float cos = (float) Math.cos(deg), sin = (float) Math.sin(deg);
+        float d = vw * 2.4f;
+        float k = d / Math.max(1, d - leaf * sin);
+        float free = spine + leaf * cos * k;
+        float top = h / 2f - h / 2f * k, bottom = h / 2f + h / 2f * k;
+
         cv.drawBitmap(b, 0, 0, null);
         if (spread) {
             cv.save();
             cv.clipRect(0, 0, spine, h);
             cv.drawBitmap(a, 0, 0, null);
-            cv.restore();
-        }
-        Paint sh = new Paint();
-        float edge = fold + r;
-        sh.setShader(new LinearGradient(edge, 0, edge + 36 * u, 0, 0x55000000, 0, Shader.TileMode.CLAMP));
-        cv.drawRect(edge, 0, edge + 36 * u, h, sh);
-        int n = 64;
-        float half = (float) Math.PI * r;
-        float[] front = new float[(n + 1) * 4], back = new float[(n + 1) * 4];
-        float backW = spread ? spine : w;
-        for (int i = 0; i <= n; i++) {
-            // лицевая сторона: от корешка до середины изгиба
-            float x = spine + leaf * i / n;
-            float d = Math.max(0, Math.min(x - fold, half / 2));
-            float X = x <= fold ? x : (float) (fold + r * Math.sin(d / r));
-            front[i * 2] = front[(n + 1) * 2 + i * 2] = X;
-            front[i * 2 + 1] = 0;
-            front[(n + 1) * 2 + i * 2 + 1] = h;
-            // оборот: у разворота это левая половина новой страницы, при одной колонке — изнанка того же листа
-            float sx = backW * i / n;
-            float lx = spread ? w - sx : sx;
-            float e = Math.max(lx - fold, half / 2);
-            float Y = e <= half ? (float) (fold + r * Math.sin(e / r)) : fold - (e - half);
-            back[i * 2] = back[(n + 1) * 2 + i * 2] = Y;
-            back[i * 2 + 1] = 0;
-            back[(n + 1) * 2 + i * 2 + 1] = h;
-        }
-        float leftLimit = Math.max(spread ? 0 : -w, fold - Math.max(0, w - fold - half));
-        if (spread && halfA == null) {
-            halfA = Bitmap.createBitmap(a, Math.round(spine), 0, w - Math.round(spine), h);
-            halfB = Bitmap.createBitmap(b, 0, 0, Math.round(spine), h);
-        }
-        Bitmap fr = spread ? halfA : a;
-        cv.drawBitmapMesh(fr, n, 1, front, 0, null, 0, img);
-        if (w - fold > half / 2) {
-            Bitmap bk = spread ? halfB : a;
-            cv.save();
-            cv.clipRect(leftLimit, 0, fold + r, h);
-            cv.drawBitmapMesh(bk, n, 1, back, 0, null, 0, img);
-            if (!spread) {
-                Paint veil = new Paint();
-                veil.setColor((bg & 0x00ffffff) | 0xD8000000);
-                cv.drawRect(leftLimit, 0, fold + r, h, veil);
+            if (p > .5f) {
+                Paint old = new Paint();
+                old.setColor(Color.argb(Math.round(255 * .5f * (p - .5f) * (p - .5f) * 4 * .55f), 0, 0, 0));
+                cv.drawRect(0, 0, spine, h, old);
             }
-            Paint gl = new Paint();
-            gl.setShader(new LinearGradient(leftLimit, 0, fold + r, 0, new int[]{0x00000000, 0x0C000000, 0x44000000}, new float[]{0, .7f, 1}, Shader.TileMode.CLAMP));
-            cv.drawRect(leftLimit, 0, fold + r, h, gl);
             cv.restore();
         }
+        Paint cast = new Paint();
+        cast.setShader(new LinearGradient(spine, 0, spine + leaf * .45f, 0,
+                Color.argb(Math.round(255 * .5f * .75f * sin), 0, 0, 0), 0, Shader.TileMode.CLAMP));
+        cv.drawRect(spine, 0, w, h, cast);
+
+        boolean front = cos >= 0;
+        float[] dst = {spine, 0, free, top, free, bottom, spine, h};
+        Matrix m = new Matrix();
+        Bitmap side = front ? a : b;
+        float sx0 = spine;                        // край у корешка
+        float sx1 = front || !spread ? w : 0;        // свободный край
+        m.setPolyToPoly(new float[]{sx0, 0, sx1, 0, sx1, h, sx0, h}, 0, dst, 0, 4);
+        cv.save();
+        cv.concat(m);
+        cv.clipRect(Math.min(sx0, sx1), 0, Math.max(sx0, sx1), h);
+        cv.drawBitmap(side, 0, 0, img);
+        if (!front && !spread) cv.drawColor((bg & 0x00ffffff) | 0xF0000000); // изнанка — бумага
+        Paint sh = new Paint();
+        sh.setColor(Color.argb(Math.round(255 * .5f * sin), 0, 0, 0));
+        cv.drawRect(Math.min(sx0, sx1), 0, Math.max(sx0, sx1), h, sh);
+        cv.restore();
     }
 
     private void stopAnim() {
         animSeq++;
         if (anim != null) anim.cancel();
         anim = null;
-        animA = animB = halfA = halfB = null;
+        animA = animB = null;
+        turn.stop();
     }
 
     private void redraw() {
@@ -582,6 +626,7 @@ public class FoPage extends View {
                 if (changed) {
                     stopAnim();
                     if (!blocks.isEmpty()) relayout();
+                    stale();
                 }
             }
             redraw();
@@ -612,6 +657,8 @@ public class FoPage extends View {
                 }
                 relayout();
                 on = true;
+                if (fresh) lastMarks = lastHits = "";
+                stale();
                 int n = pageCount();
                 act.runOnUiThread(() -> {
                     setVisibility(VISIBLE);
@@ -660,54 +707,83 @@ public class FoPage extends View {
     @JavascriptInterface
     public void hold() {
         synchronized (lock) {
-            if (on && getWidth() > 0) held = snap(page);
+            if (on && getWidth() > 0) {
+                held = picture(page);
+                holding = true;
+            }
         }
     }
 
     @JavascriptInterface
     public void show(int p, String kind, boolean forward) {
+        boolean curled = false;
         synchronized (lock) {
             int target = Math.max(0, Math.min(pageCount() - 1, p));
             boolean animate = !"none".equals(kind) && getWidth() > 0;
             stopAnim();
             if (animate) {
-                animA = held != null ? held : snap(page);
-                animB = snap(target);
-                animKind = kind;
-                fwd = forward;
-                prog = 0;
-            }
-            held = null;
-            page = target;
-            final int seq = animSeq;
-            if (animate) {
-                act.runOnUiThread(() -> {
-                    synchronized (lock) {
-                        if (seq != animSeq) return;
-                        boolean turn = animKind.startsWith("flip");
-                        anim = ValueAnimator.ofFloat(0, 1);
-                        anim.setDuration(turn ? 420 : 200);
-                        anim.setInterpolator(turn ? new AccelerateDecelerateInterpolator() : new DecelerateInterpolator());
-                        anim.addUpdateListener(va -> {
-                            prog = (float) va.getAnimatedValue();
-                            invalidate();
-                        });
-                        anim.addListener(new AnimatorListenerAdapter() {
-                            @Override
-                            public void onAnimationEnd(Animator animation) {
-                                synchronized (lock) {
-                                    if (seq != animSeq) return;
-                                    animA = animB = halfA = halfB = null;
-                                }
-                                invalidate();
-                            }
-                        });
-                        anim.start();
-                    }
-                });
+                Bitmap from = holding && held != null ? held : picture(page);
+                page = target;
+                Bitmap to = picture(target);
+                if ("flip".equals(kind) && perPage <= 2 && turn.ready()) {
+                    curled = true;
+                    held = from; // пока не пришёл первый кадр загиба, на экране прежняя страница
+                    final int seq = animSeq;
+                    Runnable uncover = () -> {
+                        synchronized (lock) {
+                            if (seq != animSeq) return;
+                            held = null;
+                        }
+                        invalidate();
+                    };
+                    turn.play(from, to, perPage == 2, (originX() + vx + vw / 2) / u, u, !forward, uncover, uncover);
+                } else {
+                    held = null;
+                    animA = from;
+                    animB = to;
+                    animKind = kind;
+                    fwd = forward;
+                    prog = 0;
+                    runAnimation(animSeq);
+                }
+            } else {
+                held = null;
+                page = target;
             }
         }
+        synchronized (lock) {
+            holding = false;
+        }
+        // соседние страницы готовим после начала анимации, чтобы не задерживать её
+        prefetch(curled ? 750 : 260);
         redraw();
+    }
+
+    private void runAnimation(final int seq) {
+        act.runOnUiThread(() -> {
+            synchronized (lock) {
+                if (seq != animSeq) return;
+                boolean flat = animKind.startsWith("flip");
+                anim = ValueAnimator.ofFloat(0, 1);
+                anim.setDuration(flat ? 560 : 200);
+                anim.setInterpolator(flat ? new AccelerateDecelerateInterpolator() : new DecelerateInterpolator());
+                anim.addUpdateListener(va -> {
+                    prog = (float) va.getAnimatedValue();
+                    invalidate();
+                });
+                anim.addListener(new AnimatorListenerAdapter() {
+                    @Override
+                    public void onAnimationEnd(Animator animation) {
+                        synchronized (lock) {
+                            if (seq != animSeq) return;
+                            animA = animB = null;
+                        }
+                        invalidate();
+                    }
+                });
+                anim.start();
+            }
+        });
     }
 
     @JavascriptInterface
@@ -762,9 +838,13 @@ public class FoPage extends View {
     public void marks(String json, float realism, String blend) {
         try {
             synchronized (lock) {
+                String key = realism + blend + json;
+                if (key.equals(lastMarks)) return; // ничего не поменялось — готовые страницы годятся
                 marks = new JSONArray(json);
                 real = realism;
                 markBlend = blend;
+                lastMarks = key;
+                stale();
             }
             redraw();
         } catch (Exception e) {
@@ -776,12 +856,32 @@ public class FoPage extends View {
     public void hits(String json) {
         try {
             synchronized (lock) {
+                if (json.equals(lastHits)) return;
                 hits = new JSONArray(json);
+                lastHits = json;
+                stale();
             }
             redraw();
         } catch (Exception e) {
             android.util.Log.e("FoPage", "hits", e);
         }
+    }
+
+    /** Меняется вместе с картинкой страницы. */
+    @JavascriptInterface
+    public int version() {
+        synchronized (lock) {
+            return version;
+        }
+    }
+
+    /** «Не гасить экран при чтении». */
+    @JavascriptInterface
+    public void keepAwake(boolean yes) {
+        act.runOnUiThread(() -> {
+            if (yes) act.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            else act.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        });
     }
 
     private static byte[] data(String url) {
@@ -802,6 +902,7 @@ public class FoPage extends View {
             texOver = over;
             texAlpha = alpha;
             texBlend = blend;
+            stale();
         }
         redraw();
     }
@@ -824,6 +925,7 @@ public class FoPage extends View {
                 userFonts.put("UF " + name, f);
                 faces.clear();
                 widths.clear();
+                stale();
             }
         } catch (Exception e) {
             android.util.Log.e("FoPage", "font", e);
@@ -835,7 +937,7 @@ public class FoPage extends View {
     public String snapshot() {
         synchronized (lock) {
             if (!on || getWidth() <= 0) return "";
-            Bitmap full = snap(page);
+            Bitmap full = picture(page);
             Bitmap small = Bitmap.createScaledBitmap(full, Math.max(1, full.getWidth() / 2), Math.max(1, full.getHeight() / 2), true);
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             small.compress(Bitmap.CompressFormat.JPEG, 88, out);
@@ -849,6 +951,9 @@ public class FoPage extends View {
             on = false;
             stopAnim();
             held = null;
+            later.removeCallbacksAndMessages(null);
+            pics.clear();
+            turn.drop();
             blocks = new ArrayList<>();
             res = new FoLayout.Result();
             images.clear();

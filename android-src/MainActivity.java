@@ -37,8 +37,10 @@ public class MainActivity extends BridgeActivity {
         // Страница книги, нарисованная Android, лежит под WebView; интерфейс остаётся веб-читалкой.
         if (bridge != null && bridge.getWebView() != null) {
             final WebView web = bridge.getWebView();
-            final FoPage page = new FoPage(this, web);
+            final FoCurl curl = new FoCurl(this);
+            final FoPage page = new FoPage(this, web, curl);
             ((ViewGroup) web.getParent()).addView(page, 0, new ViewGroup.LayoutParams(-1, -1));
+            ((ViewGroup) web.getParent()).addView(curl, 1, new ViewGroup.LayoutParams(-1, -1)); // загиб листа — над страницей
             web.addJavascriptInterface(page, "FoNative");
             web.loadUrl(bridge.getLocalUrl()); // мост виден только странице, загруженной после его добавления
         }

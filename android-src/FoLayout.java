@@ -11,11 +11,19 @@ import java.util.List;
 final class FoLayout {
     static final int LEFT = 0, CENTER = 1, RIGHT = 2, JUSTIFY = 3;
 
-    static final class Style {
+    static final class Style implements Cloneable {
         String font = "serif";
         float size = 20, indent, left, right, mt, mb, lh = 29, ls, ws, va, shR, shX, shY, stW;
         int weight = 400, color = 0xFF000000, align = JUSTIFY, shC, stC;
         boolean italic, under, strike, hyph = true, brk, keep;
+
+        Style copy() {
+            try {
+                return (Style) clone();
+            } catch (CloneNotSupportedException e) {
+                throw new AssertionError(e);
+            }
+        }
     }
 
     static final class Run {
@@ -31,6 +39,7 @@ final class FoLayout {
         int[] atomOff = new int[0];   // картинки внутри строки: смещение в тексте
         String[] atomImg = new String[0];
         float space;                  // высота пустой строки
+        int dropLen, dropStyle;       // буквица: сколько первых символов и каким оформлением
     }
 
     interface Measure {
@@ -151,7 +160,7 @@ final class FoLayout {
         List<Word> out = new ArrayList<>();
         Style base = styles[bl.style];
         String t = bl.text;
-        int n = t.length(), i = 0, br = 0, at = 0;
+        int n = t.length(), i = Math.min(bl.dropLen, t.length()), br = 0, at = 0;
         boolean spaceBefore = false, forced = false;
         Style spaceStyle = base;
         Word w = null;
@@ -282,9 +291,26 @@ final class FoLayout {
         List<Line> out = new ArrayList<>();
         int i = 0;
         boolean first = true;
-        while (i < ws.size()) {
+        // буквица, как ::first-letter в вебе: float слева, высота строки .82, поля .07em сверху и .08em справа
+        Frag cap = null;
+        float capW = 0, capH = 0, capBase = 0, y = 0;
+        if (bl.dropLen > 0 && bl.dropLen <= bl.text.length()) {
+            Style c = styles[bl.dropStyle];
+            cap = new Frag();
+            cap.to = bl.dropLen;
+            cap.text = bl.text.substring(0, bl.dropLen);
+            cap.st = c.copy();
+            cap.x = st.left;
+            cap.w = m.width(c, cap.text);
+            capW = cap.w + c.size * .08f;
+            capH = c.size * .89f;
+            float a = m.ascent(c), d = m.descent(c);
+            capBase = c.size * .07f + (c.size * .82f - a - d) / 2 + a;
+        }
+        while (i < ws.size() || (cap != null && out.isEmpty())) {
+            float inset = y < capH - 1 ? capW : 0;
             float indent = first && st.align != CENTER && st.align != RIGHT ? st.indent : 0;
-            float avail = Math.max(1, colW - st.left - st.right - indent);
+            float avail = Math.max(1, colW - st.left - st.right - indent - inset);
             List<Word> line = new ArrayList<>();
             float used = 0;
             boolean end = true; // последняя строка абзаца или принудительный перенос
@@ -336,7 +362,15 @@ final class FoLayout {
             }
             if (i >= ws.size()) end = true;
             else if (ws.get(i).forced) end = true;
-            out.add(build(bl, st, line, used, avail, indent, end, m));
+            Line built = build(bl, st, line, used, avail, indent + inset, end, m);
+            if (cap != null && out.isEmpty()) {
+                cap.st.va = built.base - capBase;
+                built.frags.add(0, cap);
+                built.from = 0;
+                built.to = Math.max(built.to, cap.to);
+            }
+            y += built.h;
+            out.add(built);
             first = false;
         }
         return out;
@@ -424,6 +458,13 @@ final class FoLayout {
                 gap = 0;
             }
             y += gap;
+            // строки рядом с буквицей не разрываются между колонками
+            float capH = bl.dropLen > 0 ? styles[bl.dropStyle].size * .89f : 0;
+            if (capH > 0 && y > 0 && y + capH > colH) {
+                col++;
+                y = 0;
+            }
+            float top = y;
             int n = ls.size();
             for (int i = 0; i < n; i++) {
                 Line l = ls.get(i);
@@ -442,6 +483,7 @@ final class FoLayout {
                 y += l.h;
                 r.lines.add(l);
             }
+            if (capH > 0 && ls.get(0).col == col) y = Math.max(y, top + capH); // короткий абзац: следующий идёт ниже буквицы
             prevMb = st.mb;
         }
         r.columns = r.lines.isEmpty() ? 1 : r.lines.get(r.lines.size() - 1).col + 1;
