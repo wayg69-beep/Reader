@@ -1231,7 +1231,9 @@ const insetKey = () => (innerWidth > innerHeight ? 'l' : 'p');
 function applyInsets() {
   const v = insets[insetKey()];
   for (const side of ['top', 'bottom', 'left', 'right']) {
-    if (v) document.documentElement.style.setProperty('--sa-' + side, v[side] + 'px');
+    // в полном экране верх и низ берём настоящие: место скрытых панелей отдаётся тексту, остаётся только вырез камеры
+    const live = state.full && (side === 'top' || side === 'bottom');
+    if (v && !live) document.documentElement.style.setProperty('--sa-' + side, v[side] + 'px');
     else document.documentElement.style.removeProperty('--sa-' + side);
   }
 }
@@ -1255,7 +1257,11 @@ async function setFullscreen(on) {
     measureInsets();
   }
   state.full = on;
+  applyInsets();
   if (!on) setTimeout(measureInsets, 600);
+  // панели прячутся не мгновенно, и новые отступы приходят с задержкой — подгоняем страницу несколько раз
+  // (если размер не изменился, ничего не происходит)
+  for (const t of [60, 350, 800]) setTimeout(() => reader.refit(), t);
   if (NATIVE) await native.setFullscreen(on);
   else if (document.fullscreenEnabled) {
     if (on && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});

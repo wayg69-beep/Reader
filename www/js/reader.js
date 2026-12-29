@@ -647,6 +647,22 @@ export class Reader {
     this._attachTail();
   }
 
+  /** Изменилась только высота окна (полный экран): перевёрстываем текущую главу, нумерацию всей книги не пересчитываем. */
+  refit() {
+    if (!this.book || !this.visible) return;
+    const { W, H } = this;
+    this._measure();
+    if (W === this.W && H === this.H) return;
+    this.keepCount = true;
+    this.W = W;
+    this.H = H;
+    try {
+      this.relayout();
+    } finally {
+      this.keepCount = false;
+    }
+  }
+
   relayout(pos) {
     if (!this.book || !this.visible) return;
     // идёт листание: перевёрстку (после загрузки картинки, смены размера) откладываем до конца анимации,
@@ -660,7 +676,7 @@ export class Reader {
     pos = pos || this._lastPos || this.getPos();
     this._measure();
     this._paginate();
-    this.pc.reset(); // вёрстка изменилась — страницы всей книги считаем заново
+    if (!this.keepCount) this.pc.reset(); // вёрстка изменилась — страницы всей книги считаем заново
     this.pc.live();
     this.pc.later();
     if (pos) this.goPos(pos);

@@ -11,6 +11,11 @@ import { texLoad, texBlend, texSize, texBake } from './snap.js';
 
 const J = () => window.FoNative;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const FLIP_MS = 900; // пока лист летит, тяжёлую работу не начинаем
+/** Дождаться конца листания. */
+const idle = async (r) => {
+  while (performance.now() < r._busyTill) await sleep(r._busyTill - performance.now() + 20);
+};
 const ALIGN = { left: 0, start: 0, center: 1, right: 2, end: 2, justify: 3 };
 const px = (v) => parseFloat(v) || 0;
 
@@ -225,6 +230,7 @@ class NativeCounter extends PageCounter {
 
   async _measure(i, tok) {
     const r = this.r;
+    await idle(r);
     const html = await r.book.getChapter(i);
     if (tok !== this.tok || !r.visible) return;
     const box = r._box(html);
@@ -254,6 +260,7 @@ export class NativeReader extends Reader {
     this._prepGen = 0;
     this._leads = new Map(); // с какой колонки открывалась глава
     this._seq = 0;
+    this._busyTill = 0;
     this._webCounter = this.pc;
     this._natCounter = new NativeCounter(this);
 
@@ -537,6 +544,7 @@ export class NativeReader extends Reader {
     this._marks();
     this._hits();
     this._overlayNow();
+    if (opts.flip) this._busyTill = performance.now() + FLIP_MS;
     J().show(this.page, opts.flip ? this.s.animation : 'none', opts.flip !== 'prev');
     this.cb.chapter(ch);
     this._changed(true);
@@ -617,6 +625,7 @@ export class NativeReader extends Reader {
       this._prep.delete(i);
     }
     for (const i of want) {
+      await idle(this);
       if (!alive()) return;
       const next = i > ch;
       const lead = this.cols !== 2 ? 0 : next ? (this.tailEl ? 1 : 0) : this._leads.get(i) || 0;
@@ -640,9 +649,14 @@ export class NativeReader extends Reader {
   }
 
   _geometry() {
+    this._geoKey = this._geo();
+    J().geometry(this._geoKey);
+  }
+
+  _geo() {
     this._measure();
     const r = this.viewport.getBoundingClientRect();
-    J().geometry(JSON.stringify({ x: r.left, y: r.top, w: this.pw, h: this.H, cols: this.cols, gap: this.gap, dpr: window.devicePixelRatio || 1, hang: !!this.s.hang }));
+    return JSON.stringify({ x: r.left, y: r.top, w: this.pw, h: this.H, cols: this.cols, gap: this.gap, dpr: window.devicePixelRatio || 1, hang: !!this.s.hang });
   }
 
   _send(fresh, data) {
@@ -662,7 +676,7 @@ export class NativeReader extends Reader {
     this.page = clamp(J().pageOf(at.b, at.o), 0, this.pages - 1);
     J().show(this.page, 'none', true);
     if (before !== this._data.styles + this.pw + 'x' + this.H + 'x' + this.cols + !!this.s.hang + this._data.blocks.length) {
-      this.pc.reset();
+      if (!this.keepCount) this.pc.reset();
       this.pc.live();
       this.pc.later();
     }
@@ -684,9 +698,24 @@ export class NativeReader extends Reader {
 
   relayout(pos) {
     if (!this.nat) return super.relayout(pos);
-    this._dropPrep();
     if (!this.book || !this.visible || !this._live) return;
     if (pos?.b != null) this._at = { b: pos.b, o: pos.o || 0 };
+    clearTimeout(this._relT);
+    // перевёрстка посреди листания обрывает лист — откладываем
+    const wait = this._busyTill - performance.now();
+    if (wait > 0) {
+      const keep = this.keepCount;
+      this._relT = setTimeout(() => {
+        this.keepCount = keep;
+        this.relayout();
+        this.keepCount = false;
+      }, wait + 20);
+      return;
+    }
+    // ничего не изменилось — Java не трогаем: иначе она сбрасывает картинки страниц и идущую анимацию
+    const data = joined(this.src, this.blocks, this.tail, this.s);
+    if (this._geo() === this._geoKey && data.styles === this._data.styles && data.blocks === this._data.blocks) return;
+    this._dropPrep();
     this._resync();
   }
 
@@ -705,6 +734,7 @@ export class NativeReader extends Reader {
     const from = this.page;
     if (from !== p) this._dropUnder();
     this.page = p;
+    if (animate && from !== p) this._busyTill = performance.now() + FLIP_MS;
     J().show(p, animate && from !== p ? this.s.animation : 'none', p > from);
     this._at = JSON.parse(J().first(p));
     this._changed();
