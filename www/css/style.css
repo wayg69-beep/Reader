@@ -659,5 +659,5 @@ html[data-swap="1"] #topbar #b-toc { order: 5; }
 html.fo-native, html.fo-native body { background: transparent !important; }
 html.fo-native body::before { display: none !important; }
 html.fo-native #reader { background: transparent !important; }
-html.fo-native #flow, html.fo-native .hl-layer, html.fo-native #b-dd { display: none !important; }
+html.fo-native #flow, html.fo-native .hl-layer:not(.dd-layer) { display: none !important; }
 #fo-under { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
