@@ -43,7 +43,7 @@ const dataUrl = (blob) =>
  * Глава из скрытого DOM → список стилей и блоков для Java.
  * Блоки и смещения в них считаются так же, как в веб-читалке (collectBlocks, без мягких переносов).
  */
-function serialize(box, blocks, s) {
+function serialize(box, blocks, s, limit = Infinity) {
   const styles = [];
   const keys = new Map();
   const computed = new Map();
@@ -162,8 +162,11 @@ function serialize(box, blocks, s) {
     Object.assign(item, { t: text, r: runs, br, at });
     out.push(item);
   };
+  let chars = 0;
   const walk = (node) => {
     for (const c of node.children) {
+      if (chars > limit) return;
+      chars += c.firstElementChild ? 0 : c.textContent.length;
       const b = index.get(c);
       if (b !== undefined) {
         block(c, b);
@@ -177,19 +180,39 @@ function serialize(box, blocks, s) {
   };
   walk(box);
   if (!styles.length) styles.push({});
-  return { styles: JSON.stringify(styles), blocks: JSON.stringify(out), links };
+  return { list: styles, out, styles: JSON.stringify(styles), blocks: JSON.stringify(out), links };
+}
+
+const TAIL_CHARS = 6000; // одной колонки хватает с большим запасом
+
+/** Глава вместе с началом следующей («хвостом»): блоки хвоста идут дальше по номерам и помечены. */
+function joined(box, blocks, tail, s) {
+  const a = serialize(box, blocks, s);
+  if (!tail) return a;
+  const t = serialize(tail.box, tail.blocks, s, TAIL_CHARS);
+  if (!t.out.length) return a;
+  const n = a.list.length;
+  const styles = a.list.concat(t.list);
+  const out = t.out.map((x, i) => {
+    const o = { ...x, s: x.s + n, b: x.b == null ? undefined : x.b + blocks.length, tail: 1 };
+    if (o.r) o.r = o.r.map(([from, to, st]) => [from, to, st + n, -1]);
+    if (o.dc) o.dc = [o.dc[0], o.dc[1] + n];
+    if (!i) o.s = styles.push({ ...styles[o.s], mt: 0, brk: false }) - 1;
+    return o;
+  });
+  return { styles: JSON.stringify(styles), blocks: JSON.stringify(a.out.concat(out)), links: a.links };
 }
 
 /** Нумерация страниц всей книги: главы раскладывает Java «за кадром». */
 class NativeCounter extends PageCounter {
   live() {
     const r = this.r;
-    if (r.book && r.src && r._data) this._take(r.ch, r.src, r.blocks, r._data);
+    if (r.book && r.src && r._data) this._take(r.ch, r.src, r.blocks, null, JSON.parse(J().info()));
     this.rebuild();
   }
 
-  _take(ch, box, blocks, data) {
-    const res = JSON.parse(J().count(data.styles, data.blocks));
+  _take(ch, box, blocks, data, ready) {
+    const res = ready || JSON.parse(J().count(data.styles, data.blocks));
     if (!res) return;
     const n = Math.max(1, this.r.cols);
     this.pages[ch] = res.n * n;
@@ -226,6 +249,11 @@ export class NativeReader extends Reader {
     this._at = null; // место чтения {b, o}: не «уплывает» при смене шрифта
     this._found = null;
     this._sent = new Set();
+    this.tail = null; // начало следующей главы: {box, blocks}
+    this._prep = new Map(); // соседние главы, приготовленные заранее
+    this._prepGen = 0;
+    this._leads = new Map(); // с какой колонки открывалась глава
+    this._seq = 0;
     this._webCounter = this.pc;
     this._natCounter = new NativeCounter(this);
 
@@ -233,6 +261,41 @@ export class NativeReader extends Reader {
     this.hl.paint = () => (this.nat ? this._marks() : paint());
     const caret = this.hl._caret.bind(this.hl);
     this.hl._caret = (x, y) => (this.nat ? this._hit(x, y) : caret(x, y));
+
+    // пометки от руки: рисует тот же веб-код, но точки текста берёт у Java
+    const dd = this.dd;
+    const lines = this.hl._lines.bind(this.hl);
+    this.hl._lines = (it) => {
+      if (!this.nat) return lines(it);
+      const off = it.ch === this.ch ? 0 : this.blocks.length;
+      return it.s && it.e ? JSON.parse(J().lines(it.s.b + off, it.s.o, it.e.b + off, it.e.o)) : [];
+    };
+    const anchor = dd._anchorXY.bind(dd);
+    dd._anchorXY = (ch, b, o) => (this.nat ? JSON.parse(J().anchor(b + (ch === this.ch ? 0 : this.blocks.length), o)) : anchor(ch, b, o));
+    const origin = dd._origin.bind(dd);
+    dd._origin = () => {
+      if (!this.nat) return origin();
+      const v = this.viewport.getBoundingClientRect();
+      return { left: v.left - this.page * this.step, top: v.top };
+    };
+    const draw = dd.paint.bind(dd);
+    dd.paint = () => {
+      if (!this.nat) return draw();
+      if (dd.active) {
+        // пока расставляем пометки, они на обычном веб-холсте поверх страницы
+        this._sendOverlay([]);
+        return draw();
+      }
+      dd.canvas.getContext('2d').clearRect(0, 0, dd.canvas.width, dd.canvas.height);
+      this._overlayNow();
+    };
+    for (const name of ['start', 'stop']) {
+      const orig = dd[name].bind(dd);
+      dd[name] = (...a) => {
+        orig(...a);
+        if (this.nat) dd.schedule();
+      };
+    }
 
     // ссылки и сноски: DOM под пальцем нет, спрашиваем Java
     this.root.addEventListener('click', (e) => {
@@ -266,6 +329,7 @@ export class NativeReader extends Reader {
   async addFont(name, blob) {
     try {
       J().font(name, await dataUrl(blob));
+      this._dropPrep();
       if (this.nat && this._live) this._resync();
     } catch (e) {
       console.warn('font', e);
@@ -278,6 +342,7 @@ export class NativeReader extends Reader {
     this.nat = this._wanted(this.s);
     this.pc = this.nat ? this._natCounter : this._webCounter;
     this._at = null;
+    this._leads.clear();
     return super.open(book, pos, highlights, doodles);
   }
 
@@ -289,8 +354,12 @@ export class NativeReader extends Reader {
   _leave() {
     if (!this._live && !this.src) return;
     this._live = false;
+    this._dropPrep();
     this.src?.remove();
     this.src = null;
+    this.tail?.box.remove();
+    this.tail = this.tailEl = null;
+    this.tailBlocks = [];
     this._data = null;
     this._found = null;
     this._sent.clear();
@@ -325,6 +394,8 @@ export class NativeReader extends Reader {
     if (!this.nat || !this._live) return super.setSettings(s);
     this.s = s;
     this._applyStyle();
+    this._dropPrep();
+    this._leads.clear();
     this._resync();
   }
 
@@ -416,6 +487,7 @@ export class NativeReader extends Reader {
   async showChapter(ch, opts = {}) {
     if (!this.nat) return super.showChapter(ch, opts);
     const token = ++this._token;
+    clearTimeout(this._prepT);
     if (!opts.flip && this._live) {
       // переход из содержания и т.п.: снимок старой страницы убираем и даём вебу это нарисовать,
       // иначе на время загрузки главы он остаётся на месте закрытой панели
@@ -423,46 +495,148 @@ export class NativeReader extends Reader {
       await new Promise((res) => requestAnimationFrame(() => setTimeout(res)));
       if (token !== this._token) return;
     }
-    const html = await this.book.getChapter(ch);
-    if (token !== this._token) return;
-    const box = this._box(html);
-    await this._images(box);
-    await Promise.race([document.fonts?.ready, sleep(500)]);
-    if (token !== this._token) return box.remove();
+    // с какой колонки начинать: 1 — начало главы уже прочитано в пустой колонке предыдущей
+    const lead = opts.lead ?? opts.pos?.ld ?? (opts.flip === 'prev' ? this._leads.get(ch) : 0) ?? 0;
+    let part = this._live ? this._prep.get(ch) : null;
+    if (part) this._prep.delete(ch);
+    else {
+      part = await this._load(ch, () => token === this._token);
+      if (!part) return;
+    }
     if (opts.flip && this._live) J().hold();
     this.src?.remove();
-    this.src = box;
+    this.tail?.box.remove();
+    this.src = part.box;
+    this.tail = part.tail;
     this.ch = ch;
-    this.lead = 0;
+    this.blocks = this.sblocks = part.blocks;
     this.tailEl = null;
     this.tailBlocks = [];
-    this.blocks = this.sblocks = this._blocksIn(box);
     this._geometry();
-    this._send(true);
+    this.lead = this.cols === 2 ? lead : 0;
+    this._leads.set(ch, this.lead);
+    if (!(part.key && part.lead === this.lead && J().use(part.key))) this._send(true, part.data);
+    else this._data = part.data;
+    this._took();
     this._live = true;
     document.documentElement.classList.add('fo-native');
 
-    let page = 0;
-    const id = opts.id ? this._blockById(box, this.blocks, opts.id) : -1;
+    let page = this.minPage;
+    const id = opts.id ? this._blockById(this.src, this.blocks, opts.id) : -1;
     let at = null;
     if (opts.atEnd) page = this.pages - 1;
     else if (id >= 0) at = { b: id, o: 0 };
     else if (opts.pos?.b != null) at = { b: opts.pos.b, o: opts.pos.o || 0 };
     else if (opts.pos?.f != null) page = Math.round(opts.pos.f * (this.pages - 1));
     if (at) page = J().pageOf(at.b, at.o);
-    this.page = clamp(page, 0, this.pages - 1);
+    // нужное место попало на пропускаемый разворот — открываем главу с левой колонки
+    if (page < this.minPage && !opts.flip) return this.showChapter(ch, { ...opts, lead: 0, pos: opts.pos && { ...opts.pos, ld: 0 } });
+    this.page = clamp(page, this.minPage, this.pages - 1);
     this._at = at || JSON.parse(J().first(this.page));
     this.pc.live();
     this._marks();
     this._hits();
+    this._overlayNow();
     J().show(this.page, opts.flip ? this.s.animation : 'none', opts.flip !== 'prev');
     this.cb.chapter(ch);
     this._changed(true);
+    this._prepareSoon();
+  }
+
+  /** Всё, что нужно главе до показа: скрытый DOM, картинки, начало следующей и список для Java. */
+  async _load(ch, alive) {
+    const html = await this.book.getChapter(ch);
+    if (!alive()) return null;
+    const box = this._box(html);
+    let tail = null;
+    try {
+      await this._images(box);
+      tail = await this._loadTail(ch);
+      if (document.fonts && document.fonts.status !== 'loaded') await Promise.race([document.fonts.ready, sleep(500)]);
+    } catch (e) {
+      box.remove();
+      tail?.box.remove();
+      throw e;
+    }
+    if (!alive()) {
+      box.remove();
+      tail?.box.remove();
+      return null;
+    }
+    const blocks = this._blocksIn(box);
+    return { box, blocks, tail, data: joined(box, blocks, tail, this.s) };
+  }
+
+  async _loadTail(ch) {
+    this._measure();
+    if (this.cols !== 2 || ch >= this.book.chapters.length - 1) return null;
+    try {
+      const box = this._box(await this.book.getChapter(ch + 1));
+      await this._images(box);
+      return { box, blocks: this._blocksIn(box) };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Java разложила главу: сколько страниц и поместился ли «хвост». */
+  _took() {
+    const info = JSON.parse(J().info());
+    this.pages = Math.max(1, info?.n || 1);
+    const has = !!(info?.tail && this.tail);
+    this.tailEl = has ? this.tail.box : null;
+    this.tailBlocks = has ? this.tail.blocks : [];
+    this.sblocks = has ? [...this.blocks, ...this.tailBlocks] : this.blocks;
+  }
+
+  // -------------------------------------------------------- соседние главы заранее
+  _dropPrep() {
+    clearTimeout(this._prepT);
+    this._prepGen++;
+    for (const p of this._prep.values()) {
+      p.box.remove();
+      p.tail?.box.remove();
+    }
+    this._prep.clear();
+  }
+
+  _prepareSoon() {
+    clearTimeout(this._prepT);
+    const gen = ++this._prepGen;
+    this._prepT = setTimeout(() => this._prepare(gen).catch((e) => console.warn('prepare', e)), 700);
+  }
+
+  async _prepare(gen) {
+    const ch = this.ch;
+    const alive = () => gen === this._prepGen && this.nat && this._live && this.ch === ch;
+    const want = [ch + 1, ch - 1].filter((i) => i >= 0 && i < this.book.chapters.length);
+    for (const [i, p] of this._prep) {
+      if (want.includes(i)) continue;
+      p.box.remove();
+      p.tail?.box.remove();
+      this._prep.delete(i);
+    }
+    for (const i of want) {
+      if (!alive()) return;
+      const next = i > ch;
+      const lead = this.cols !== 2 ? 0 : next ? (this.tailEl ? 1 : 0) : this._leads.get(i) || 0;
+      let p = this._prep.get(i);
+      if (!p) {
+        p = await this._load(i, alive);
+        if (!p) return;
+        this._prep.set(i, p);
+      } else if (p.lead === lead && p.ready) continue;
+      p.lead = lead;
+      p.key = `${i}:${++this._seq}`;
+      p.ready = true;
+      J().prepare(p.key, p.data.styles, p.data.blocks, lead, !next);
+      await sleep(60);
+    }
   }
 
   _measure() {
     super._measure();
-    if (this.nat) this.lead = 0;
+    if (this.nat && this.cols !== 2) this.lead = 0;
   }
 
   _geometry() {
@@ -471,9 +645,10 @@ export class NativeReader extends Reader {
     J().geometry(JSON.stringify({ x: r.left, y: r.top, w: this.pw, h: this.H, cols: this.cols, gap: this.gap, dpr: window.devicePixelRatio || 1, hang: !!this.s.hang }));
   }
 
-  _send(fresh) {
-    this._data = serialize(this.src, this.blocks, this.s);
-    this.pages = Math.max(1, J().chapter(this._data.styles, this._data.blocks, fresh));
+  _send(fresh, data) {
+    this._data = data || joined(this.src, this.blocks, this.tail, this.s);
+    J().chapter(this._data.styles, this._data.blocks, fresh, this.lead || 0);
+    this._took();
   }
 
   /** Оформление или размеры изменились: тут же перевёрстываем текущую главу с того же места. */
@@ -481,6 +656,8 @@ export class NativeReader extends Reader {
     const before = this._data && this._data.styles + this.pw + 'x' + this.H + 'x' + this.cols + !!this.s.hang + this._data.blocks.length;
     this._geometry();
     this._send(false);
+    this._needTail();
+    this._prepareSoon();
     const at = this._at || { b: 0, o: 0 };
     this.page = clamp(J().pageOf(at.b, at.o), 0, this.pages - 1);
     J().show(this.page, 'none', true);
@@ -490,11 +667,24 @@ export class NativeReader extends Reader {
       this.pc.later();
     }
     this._hits();
+    this.dd.schedule();
     this._changed();
+  }
+
+  /** Колонок стало две (повернули планшет) — догружаем начало следующей главы. */
+  async _needTail() {
+    if (this.cols !== 2 || this.tail || this.ch >= this.book.chapters.length - 1) return;
+    const ch = this.ch;
+    const tail = await this._loadTail(ch);
+    if (!tail) return;
+    if (ch !== this.ch || this.tail || !this._live) return tail.box.remove();
+    this.tail = tail;
+    this._resync();
   }
 
   relayout(pos) {
     if (!this.nat) return super.relayout(pos);
+    this._dropPrep();
     if (!this.book || !this.visible || !this._live) return;
     if (pos?.b != null) this._at = { b: pos.b, o: pos.o || 0 };
     this._resync();
@@ -505,13 +695,13 @@ export class NativeReader extends Reader {
     if (!this.nat) return super.getPos();
     if (!this.book) return null;
     const at = this._at || { b: 0, o: 0 };
-    return { ch: this.ch, b: at.b, o: at.o, f: this._fraction(), ld: 0 };
+    return { ch: this.ch, b: at.b, o: at.o, f: this._fraction(), ld: this.lead || 0 };
   }
 
   goPage(p, animate = true) {
     if (!this.nat) return super.goPage(p, animate);
     if (!this._live) return;
-    p = clamp(p, 0, this.pages - 1);
+    p = clamp(p, this.minPage, this.pages - 1);
     const from = this.page;
     if (from !== p) this._dropUnder();
     this.page = p;
@@ -524,7 +714,9 @@ export class NativeReader extends Reader {
     if (!this.nat) return super.goPos(pos);
     if (!pos) return this.goPage(0, false);
     if (pos.b != null) {
-      this.goPage(J().pageOf(pos.b, pos.o || 0), false);
+      const p = J().pageOf(pos.b, pos.o || 0);
+      if (p < this.minPage) return this.showChapter(this.ch, { pos: { ...pos, ld: 0 } });
+      this.goPage(p, false);
       this._at = { b: pos.b, o: pos.o || 0 };
     } else this.goPage(Math.round((pos.f || 0) * (this.pages - 1)), false);
   }
@@ -585,8 +777,9 @@ export class NativeReader extends Reader {
 
   _marks() {
     if (!this._live || !this.book) return;
+    const off = (it) => (it.ch === this.ch ? 0 : this.blocks.length);
     const list = this.hl._forChapter().map((it) => ({
-      g: it.g, b: it.s.b, o: it.s.o, eb: it.e.b, eo: it.e.o, color: it.color, argb: argb(it.color), alpha: it.alpha, mode: it.mode,
+      g: it.g, b: it.s.b + off(it), o: it.s.o, eb: it.e.b + off(it), eo: it.e.o, color: it.color, argb: argb(it.color), alpha: it.alpha, mode: it.mode,
       seed: it.seed, sl: it.sl ?? null, sr: it.sr ?? null, cutL: !!it.cutL, cutR: !!it.cutR,
     }));
     J().marks(JSON.stringify(list), clamp((this.s.hlReal ?? 60) / 100, 0, 1), this.s.hlBlend || 'normal');
@@ -594,7 +787,47 @@ export class NativeReader extends Reader {
   }
 
   _hit(x, y) {
-    return this._live ? JSON.parse(J().hit(x, y)) : null;
+    const h = this._live ? JSON.parse(J().hit(x, y)) : null;
+    if (h && this.tailEl && h.b >= this.blocks.length) return { b: h.b - this.blocks.length, o: h.o, t: true, link: -1 };
+    return h;
+  }
+
+  // ---------------------------------------------------------------- пометки от руки
+  /** Каждую пометку — в маленькую картинку: Java кладёт их на страницу, и они перелистываются вместе с ней. */
+  _overlayNow() {
+    const dd = this.dd;
+    if (!this.nat || !this._live || !this.book || dd.active) return;
+    dd.geo.clear();
+    const list = [];
+    const step = this.step;
+    const dpr = Math.min(3, window.devicePixelRatio || 1);
+    const pad = 10;
+    for (const it of dd._forChapter()) {
+      const g = dd._geo(it);
+      if (!g || !step) continue;
+      const x = Math.floor(g.bb[0] - pad);
+      const y = Math.floor(g.bb[1] - pad);
+      const w = Math.ceil(g.bb[2] + pad) - x;
+      const h = Math.ceil(g.bb[3] + pad) - y;
+      if (w < 1 || h < 1 || w > 4000 || h > 4000) continue;
+      const cv = document.createElement('canvas');
+      cv.width = Math.ceil(w * dpr);
+      cv.height = Math.ceil(h * dpr);
+      const ctx = cv.getContext('2d');
+      ctx.scale(dpr, dpr);
+      dd.drawInto(ctx, -x, -y, w, h, [it], false);
+      const src = cv.toDataURL('image/png');
+      // пометка на стыке страниц видна на обеих
+      for (let p = Math.max(0, Math.floor((x + pad) / step)); p <= Math.floor((x + w - pad) / step); p++) {
+        list.push({ page: p, x: x - p * step, y, w, h, src });
+      }
+    }
+    this._sendOverlay(list);
+  }
+
+  _sendOverlay(list) {
+    J().overlay(JSON.stringify(list), this.dd.blend || 'normal');
+    this._under();
   }
 
   // ---------------------------------------------------------------- снимок под стеклом

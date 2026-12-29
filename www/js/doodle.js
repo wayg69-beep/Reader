@@ -708,7 +708,7 @@ export class Doodler {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.clearRect(0, 0, c.width, c.height);
     if (!list.length) return;
-    const fr = r.flow.getBoundingClientRect();
+    const fr = this._origin();
     const pages = r.s?.mode !== 'scroll';
     const dx = (pages ? -r.page * r.step : fr.left - vr.left) + P;
     const dy = fr.top - vr.top + P;
@@ -749,7 +749,7 @@ export class Doodler {
     if (!block) return null;
     const pt = pointAt(block, o, false);
     if (!pt) return null;
-    const fr = r.flow.getBoundingClientRect();
+    const fr = this._origin();
     const rg = document.createRange();
     const len = pt.node.nodeValue.length;
     let rc = null;
@@ -877,8 +877,13 @@ export class Doodler {
     for (const t of ['contextmenu', 'selectstart', 'dragstart']) st.addEventListener(t, (e) => { if (this.active) e.preventDefault(); });
   }
 
+  /** Откуда считаются координаты пометок: левый верхний угол «ленты» текста. */
+  _origin() {
+    return this.reader.flow.getBoundingClientRect();
+  }
+
   _flowXY(e) {
-    const fr = this.reader.flow.getBoundingClientRect();
+    const fr = this._origin();
     return [e.clientX - fr.left, e.clientY - fr.top];
   }
 
@@ -926,7 +931,7 @@ export class Doodler {
 
   _place(it, cx, cy) {
     const r = this.reader;
-    const fr = r.flow.getBoundingClientRect();
+    const fr = this._origin();
     let c = r.hl._caret(cx, cy);
     if (!c) c = { b: Math.max(0, r.blocks.length - 1), o: 0, t: false };
     it.ch = r.ch + (c.t ? 1 : 0);
