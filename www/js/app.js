@@ -251,6 +251,7 @@ function applyAll() {
   if (!readerEl.hidden) applyBrightness(S.brightness);
   if (!readerEl.hidden) document.querySelector('meta[name="theme-color"]').content = S.colorBg;
   if (NATIVE) updateBars(S);
+  if (state.full) applyInsets();
   reader.setSettings(S);
   updateWakeLock();
 }
@@ -1228,12 +1229,16 @@ const currentBright = currentBrightness;
 // чтобы текст стоял на том же месте независимо от того, видна ли строка состояния
 const insets = prefs.get('insets', {});
 const insetKey = () => (innerWidth > innerHeight ? 'l' : 'p');
+const FULL_GAP = 14; // px: поле в полном экране, если своё стоит на нуле
 function applyInsets() {
   const v = insets[insetKey()];
   for (const side of ['top', 'bottom', 'left', 'right']) {
     // в полном экране верх и низ берём настоящие: место скрытых панелей отдаётся тексту, остаётся только вырез камеры
     const live = state.full && (side === 'top' || side === 'bottom');
-    if (v && !live) document.documentElement.style.setProperty('--sa-' + side, v[side] + 'px');
+    // в обычном экране при нулевом поле текст отделяют системные панели; без них оставляем небольшой зазор
+    if (live && !Number(side === 'top' ? eff().marginTop : eff().marginBottom)) {
+      document.documentElement.style.setProperty('--sa-' + side, `max(env(safe-area-inset-${side}, 0px), ${FULL_GAP}px)`);
+    } else if (v && !live) document.documentElement.style.setProperty('--sa-' + side, v[side] + 'px');
     else document.documentElement.style.removeProperty('--sa-' + side);
   }
 }
