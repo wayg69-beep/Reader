@@ -20,7 +20,9 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.Base64;
+import android.view.Display;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
@@ -708,6 +710,7 @@ public class FoPage extends View {
                 act.runOnUiThread(() -> {
                     setVisibility(VISIBLE);
                     web.setBackgroundColor(Color.TRANSPARENT);
+                    smooth(true);
                     invalidate();
                 });
                 return n;
@@ -1082,6 +1085,42 @@ public class FoPage extends View {
         }
     }
 
+    /**
+     * Пока открыта книга, просим экран не снижать частоту: в полном экране система иначе переходит на 60 Гц и ниже,
+     * и лист идёт рывками.
+     */
+    private void smooth(boolean on) {
+        int id = 0;
+        float rate = 0;
+        try {
+            if (on) {
+                Display d = act.getWindowManager().getDefaultDisplay();
+                Display.Mode cur = d.getMode(), best = cur;
+                for (Display.Mode m : d.getSupportedModes()) {
+                    if (m.getPhysicalWidth() == cur.getPhysicalWidth() && m.getPhysicalHeight() == cur.getPhysicalHeight()
+                            && m.getRefreshRate() > best.getRefreshRate()) best = m;
+                }
+                id = best.getModeId();
+                rate = best.getRefreshRate();
+            }
+            Window w = act.getWindow();
+            WindowManager.LayoutParams lp = w.getAttributes();
+            if (lp.preferredDisplayModeId != id) {
+                lp.preferredDisplayModeId = id;
+                lp.preferredRefreshRate = rate;
+                w.setAttributes(lp);
+            }
+        } catch (Throwable ignore) {
+        }
+        if (Build.VERSION.SDK_INT >= 35) {
+            try { // Android 15+: частоту выбирают по «пожеланиям» самих видов
+                java.lang.reflect.Method m = View.class.getMethod("setRequestedFrameRate", float.class);
+                for (View v : new View[]{this, turn, web}) m.invoke(v, on ? rate : -1f);
+            } catch (Throwable ignore) {
+            }
+        }
+    }
+
     /** Меняется вместе с картинкой страницы. */
     @JavascriptInterface
     public int version() {
@@ -1183,6 +1222,7 @@ public class FoPage extends View {
         act.runOnUiThread(() -> {
             setVisibility(INVISIBLE);
             web.setBackgroundColor(Color.parseColor("#14102b"));
+            smooth(false);
         });
     }
 }
