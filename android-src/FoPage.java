@@ -92,6 +92,33 @@ public class FoPage extends View {
     private int animSeq;
 
     private final FoCurl turn; // слой с загибом листа (над этим видом)
+    private int lead = 0;
+
+    // пометки от руки: картинки, нарисованные веб-кодом (www/js/doodle.js)
+    private static final class Over {
+        int page;
+        float x, y, w, h;
+        Bitmap pic;
+    }
+
+    private List<Over> overs = new ArrayList<>();
+    private String lastOvers = "[]", overBlend = "normal";
+
+    // соседние главы, свёрстанные заранее: переход на них такой же быстрый, как обычная страница
+    private static final class Chap {
+        FoLayout.Style[] styles;
+        List<FoLayout.Block> blocks;
+        FoLayout.Result res;
+        int lead, page;
+        Bitmap pic;
+    }
+
+    private final LinkedHashMap<String, Chap> preps = new LinkedHashMap<String, Chap>(8, .75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Chap> e) {
+            return size() > 2;
+        }
+    };
 
     // готовые картинки страниц: соседние рисуются заранее, чтобы листание начиналось сразу
     private final LinkedHashMap<Integer, Bitmap> pics = new LinkedHashMap<Integer, Bitmap>(8, .75f, true) {
@@ -134,8 +161,12 @@ public class FoPage extends View {
     }
 
     private void prefetch(long delay) {
-        later.removeCallbacksAndMessages(null);
-        later.postDelayed(() -> {
+        later.removeCallbacks(around);
+        later.postDelayed(around, delay);
+    }
+
+    private final Runnable around = new Runnable() {
+        public void run() {
             for (int d : new int[]{1, -1, 0}) {
                 synchronized (lock) {
                     int pg = page + d;
@@ -143,8 +174,8 @@ public class FoPage extends View {
                     turn.prep(picture(pg));
                 }
             }
-        }, delay);
-    }
+        }
+    };
 
     // ---------------------------------------------------------------- шрифты и измерение
     private Typeface face(String family, int weight, boolean italic) {
@@ -313,6 +344,7 @@ public class FoPage extends View {
                 }
             }
             JSONArray dc = o.optJSONArray("dc");
+            b.tail = o.optInt("tail") == 1;
             if (dc != null) {
                 b.dropLen = dc.getInt(0);
                 b.dropStyle = dc.getInt(1);
@@ -325,7 +357,7 @@ public class FoPage extends View {
 
     private FoLayout.Result lay(List<FoLayout.Block> list) {
         for (FoLayout.Block b : list) if (b.space != 0) b.space = Math.max(.01f, styles[b.style].lh);
-        return FoLayout.layout(list, styles, measure, colW, vh, perPage, hang);
+        return FoLayout.layout(list, styles, measure, colW, vh, perPage, hang, lead);
     }
 
     private void relayout() {
@@ -494,6 +526,15 @@ public class FoPage extends View {
             }
         }
         marksFor(cv, pg, "over", w, h);
+        if (!overs.isEmpty()) {
+            Paint op = new Paint(Paint.FILTER_BITMAP_FLAG);
+            FoMarker.setBlend(op, overBlend);
+            float ox = originX() + vx;
+            for (Over o : overs) {
+                if (o.page != pg) continue;
+                cv.drawBitmap(o.pic, null, new RectF(ox + o.x, oy + o.y, ox + o.x + o.w, oy + o.y + o.h), op);
+            }
+        }
         if (tex != null && texOver) tile(cv, w, h, texBlend, texAlpha);
     }
 
@@ -624,6 +665,7 @@ public class FoPage extends View {
                 hang = hg;
                 colW = (float) Math.floor((vw - (n - 1) * gap) / n);
                 if (changed) {
+                    preps.clear();
                     stopAnim();
                     if (!blocks.isEmpty()) relayout();
                     stale();
@@ -644,7 +686,7 @@ public class FoPage extends View {
 
     /** Глава (fresh — новая, иначе та же с другим оформлением); возвращает число страниц. */
     @JavascriptInterface
-    public int chapter(String styleJson, String blockJson, boolean fresh) {
+    public int chapter(String styleJson, String blockJson, boolean fresh, int first) {
         try {
             synchronized (lock) {
                 styles = parseStyles(styleJson);
@@ -655,6 +697,9 @@ public class FoPage extends View {
                     marks = new JSONArray();
                     hits = new JSONArray();
                 }
+                lead = perPage == 2 ? first : 0;
+                overs = new ArrayList<>();
+                lastOvers = "[]";
                 relayout();
                 on = true;
                 if (fresh) lastMarks = lastHits = "";
@@ -679,12 +724,15 @@ public class FoPage extends View {
         try {
             synchronized (lock) {
                 FoLayout.Style[] keep = styles;
+                int keepLead = lead;
                 FoLayout.Result r;
                 try {
                     styles = parseStyles(styleJson);
+                    lead = 0;
                     r = lay(parseBlocks(blockJson));
                 } finally {
                     styles = keep;
+                    lead = keepLead;
                 }
                 JSONObject cols = new JSONObject();
                 for (FoLayout.Line l : r.lines) if (l.b >= 0 && !cols.has(String.valueOf(l.b))) cols.put(String.valueOf(l.b), l.col);
@@ -840,10 +888,13 @@ public class FoPage extends View {
             synchronized (lock) {
                 String key = realism + blend + json;
                 if (key.equals(lastMarks)) return; // ничего не поменялось — готовые страницы годятся
-                marks = new JSONArray(json);
+                JSONArray next = new JSONArray(json);
+                boolean same = next.length() == 0 && marks.length() == 0;
+                marks = next;
                 real = realism;
                 markBlend = blend;
                 lastMarks = key;
+                if (same) return;
                 stale();
             }
             redraw();
@@ -864,6 +915,170 @@ public class FoPage extends View {
             redraw();
         } catch (Exception e) {
             android.util.Log.e("FoPage", "hits", e);
+        }
+    }
+
+    /** Страницы и колонки показанной главы. */
+    @JavascriptInterface
+    public String info() {
+        synchronized (lock) {
+            try {
+                JSONObject cols = new JSONObject();
+                for (FoLayout.Line l : res.lines) if (l.b >= 0 && !cols.has(String.valueOf(l.b))) cols.put(String.valueOf(l.b), l.col);
+                return new JSONObject().put("n", pageCount()).put("tail", res.tail).put("cols", cols).toString();
+            } catch (Exception e) {
+                return "null";
+            }
+        }
+    }
+
+    /** Заранее сверстать соседнюю главу; atEnd — понадобится её последняя страница. */
+    @JavascriptInterface
+    public void prepare(String key, String styleJson, String blockJson, int first, boolean atEnd) {
+        try {
+            synchronized (lock) {
+                if (!on) return;
+                FoLayout.Style[] keepStyles = styles;
+                int keepLead = lead;
+                Chap c = new Chap();
+                try {
+                    styles = parseStyles(styleJson);
+                    lead = perPage == 2 ? first : 0;
+                    c.lead = lead;
+                    c.blocks = parseBlocks(blockJson);
+                    c.res = lay(c.blocks);
+                    c.styles = styles;
+                } finally {
+                    styles = keepStyles;
+                    lead = keepLead;
+                }
+                int n = Math.max(1, (c.res.columns + perPage - 1) / perPage);
+                c.page = atEnd ? n - 1 : (c.lead == 1 && n > 1 ? 1 : 0);
+                preps.put(key, c);
+                later.post(() -> {
+                    synchronized (lock) {
+                        if (preps.get(key) == c && getWidth() > 0) render(c);
+                    }
+                });
+            }
+        } catch (Exception e) {
+            android.util.Log.e("FoPage", "prepare", e);
+        }
+    }
+
+    /** Картинка нужной страницы приготовленной главы (без выделений и пометок). */
+    private void render(Chap c) {
+        FoLayout.Style[] s0 = styles;
+        List<FoLayout.Block> b0 = blocks;
+        FoLayout.Result r0 = res;
+        JSONArray m0 = marks, h0 = hits;
+        List<Over> o0 = overs;
+        styles = c.styles;
+        blocks = c.blocks;
+        res = c.res;
+        marks = new JSONArray();
+        hits = new JSONArray();
+        overs = new ArrayList<>();
+        try {
+            c.pic = snap(c.page);
+        } finally {
+            styles = s0;
+            blocks = b0;
+            res = r0;
+            marks = m0;
+            hits = h0;
+            overs = o0;
+        }
+    }
+
+    /** Сделать приготовленную главу текущей. false — её уже нет, нужно прислать заново. */
+    @JavascriptInterface
+    public boolean use(String key) {
+        synchronized (lock) {
+            Chap c = preps.remove(key);
+            if (c == null || !on) return false;
+            stopAnim();
+            styles = c.styles;
+            blocks = c.blocks;
+            res = c.res;
+            lead = c.lead;
+            page = 0;
+            marks = new JSONArray();
+            hits = new JSONArray();
+            overs = new ArrayList<>();
+            lastMarks = "";
+            lastHits = "[]";
+            lastOvers = "[]";
+            stale();
+            if (c.pic != null) pics.put(c.page, c.pic);
+            return true;
+        }
+    }
+
+    /** Пометки от руки показанной главы: [{page, x, y, w, h, src}] в CSS-пикселях от области текста. */
+    @JavascriptInterface
+    public void overlay(String json, String blend) {
+        try {
+            synchronized (lock) {
+                String k = blend + json;
+                if (k.equals(lastOvers) || (json.equals("[]") && overs.isEmpty())) return;
+                JSONArray a = new JSONArray(json);
+                List<Over> list = new ArrayList<>();
+                for (int i = 0; i < a.length(); i++) {
+                    JSONObject o = a.getJSONObject(i);
+                    Over v = new Over();
+                    byte[] d = data(o.getString("src"));
+                    v.pic = BitmapFactory.decodeByteArray(d, 0, d.length);
+                    if (v.pic == null) continue;
+                    v.page = o.optInt("page");
+                    v.x = f(o, "x");
+                    v.y = f(o, "y");
+                    v.w = f(o, "w");
+                    v.h = f(o, "h");
+                    list.add(v);
+                }
+                overs = list;
+                overBlend = blend;
+                lastOvers = k;
+                stale();
+            }
+            redraw();
+        } catch (Exception e) {
+            android.util.Log.e("FoPage", "overlay", e);
+        }
+    }
+
+    /** Где стоит символ: CSS-пиксели «ленты» веб-читалки (колонки идут одна за другой). */
+    @JavascriptInterface
+    public String anchor(int b, int o) {
+        synchronized (lock) {
+            FoLayout.Line found = null;
+            for (FoLayout.Line l : res.lines) {
+                if (l.b != b || l.img != null) continue;
+                if (found == null || l.from <= o) found = l;
+            }
+            if (found == null) return "null";
+            float x = found.col * (colW + gap) + FoLayout.xAt(found, Math.max(found.from, Math.min(o, found.to)), measure);
+            float y = found.y + found.base + (found.desc - found.asc) / 2;
+            return "{\"x\":" + x / u + ",\"y\":" + y / u + "}";
+        }
+    }
+
+    /** Строки диапазона в тех же координатах: [{x0, x1, y0, y1}]. */
+    @JavascriptInterface
+    public String lines(int b, int o, int eb, int eo) {
+        synchronized (lock) {
+            StringBuilder out = new StringBuilder("[");
+            for (FoLayout.Line l : range(b, o, eb, eo)) {
+                float left = l.col * (colW + gap);
+                float x0 = left + (l.b == b && l.from < o ? FoLayout.xAt(l, o, measure) : l.x);
+                float x1 = left + FoLayout.xAt(l, l.b == eb ? Math.min(eo, l.to) : l.to, measure);
+                if (x1 - x0 < .5f) continue;
+                if (out.length() > 1) out.append(',');
+                out.append("{\"x0\":").append(x0 / u).append(",\"x1\":").append(x1 / u)
+                        .append(",\"y0\":").append((l.y + l.base - l.asc) / u).append(",\"y1\":").append((l.y + l.base + l.desc) / u).append('}');
+            }
+            return out.append(']').toString();
         }
     }
 
@@ -902,6 +1117,7 @@ public class FoPage extends View {
             texOver = over;
             texAlpha = alpha;
             texBlend = blend;
+            preps.clear();
             stale();
         }
         redraw();
@@ -925,6 +1141,7 @@ public class FoPage extends View {
                 userFonts.put("UF " + name, f);
                 faces.clear();
                 widths.clear();
+                preps.clear();
                 stale();
             }
         } catch (Exception e) {
@@ -956,6 +1173,9 @@ public class FoPage extends View {
             turn.drop();
             blocks = new ArrayList<>();
             res = new FoLayout.Result();
+            preps.clear();
+            overs = new ArrayList<>();
+            lastOvers = "[]";
             images.clear();
             bitmaps.clear();
             tex = null;

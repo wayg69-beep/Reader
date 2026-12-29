@@ -40,6 +40,7 @@ final class FoLayout {
         String[] atomImg = new String[0];
         float space;                  // высота пустой строки
         int dropLen, dropStyle;       // буквица: сколько первых символов и каким оформлением
+        boolean tail;                 // начало следующей главы в пустой правой колонке
     }
 
     interface Measure {
@@ -72,6 +73,7 @@ final class FoLayout {
     static final class Result {
         final List<Line> lines = new ArrayList<>();
         int columns = 1;
+        boolean tail; // в пустой колонке уместилось начало следующей главы
     }
 
     /** Слово: куски разного оформления, склеенные без пробела. */
@@ -415,17 +417,32 @@ final class FoLayout {
 
     // ------------------------------------------------------------------ колонки
     static Result layout(List<Block> blocks, Style[] styles, Measure m, float colW, float colH, int perPage, boolean hang) {
+        return layout(blocks, styles, m, colW, colH, perPage, hang, 0);
+    }
+
+    /** lead = 1 — первая колонка пуста: начало главы уже показано «хвостом» в предыдущей. */
+    static Result layout(List<Block> blocks, Style[] styles, Measure m, float colW, float colH, int perPage, boolean hang, int lead) {
         Result r = new Result();
-        int col = 0;
+        int col = lead;
         float y = 0, prevMb = 0;
+        int tailCol = -1, own = 0; // колонка «хвоста» и число колонок самой главы
+        chapter:
         for (int bi = 0; bi < blocks.size(); bi++) {
             Block bl = blocks.get(bi);
             Style st = styles[bl.style];
+            if (bl.tail && tailCol < 0) {
+                if (perPage != 2 || r.lines.isEmpty() || col % 2 != 0) break; // пустой колонки нет
+                own = col + 1;
+                tailCol = ++col;
+                y = 0;
+                prevMb = 0;
+            }
             if (bl.space > 0) {
                 if (y > 0) y += bl.space;
                 continue;
             }
-            if (st.brk && (y > 0 || col % perPage != 0)) {
+            if (st.brk && (y > 0 || col % perPage != 0) && !(col == lead && y == 0)) {
+                if (bl.tail) break;
                 col = (col / perPage + 1) * perPage;
                 y = 0;
             }
@@ -478,6 +495,7 @@ final class FoLayout {
                     col++;
                     y = 0;
                 }
+                if (tailCol >= 0 && col > tailCol) break chapter;
                 l.col = col;
                 l.y = y;
                 y += l.h;
@@ -486,7 +504,8 @@ final class FoLayout {
             if (capH > 0 && ls.get(0).col == col) y = Math.max(y, top + capH); // короткий абзац: следующий идёт ниже буквицы
             prevMb = st.mb;
         }
-        r.columns = r.lines.isEmpty() ? 1 : r.lines.get(r.lines.size() - 1).col + 1;
+        r.tail = tailCol >= 0 && !r.lines.isEmpty() && r.lines.get(r.lines.size() - 1).col == tailCol;
+        r.columns = tailCol >= 0 ? own : r.lines.isEmpty() ? lead + 1 : r.lines.get(r.lines.size() - 1).col + 1;
         return r;
     }
 
