@@ -44,6 +44,29 @@ const dataUrl = (blob) =>
     f.readAsDataURL(blob);
   });
 
+const ROMAN = [[1000, 'm'], [900, 'cm'], [500, 'd'], [400, 'cd'], [100, 'c'], [90, 'xc'], [50, 'l'], [40, 'xl'], [10, 'x'], [9, 'ix'], [5, 'v'], [4, 'iv'], [1, 'i']];
+/** Маркер пункта списка: у скрытого DOM браузер его не рисует, поэтому считаем сами. */
+function marker(li, type) {
+  if (type === 'none') return '';
+  if (type === 'disc') return '•';
+  if (type === 'circle') return '◦';
+  if (type === 'square') return '▪';
+  const list = li.parentElement;
+  let n = Number(list.getAttribute('start') ?? 1) - 1;
+  for (const c of list.children) {
+    if (c.tagName !== 'LI') continue;
+    n = c.hasAttribute('value') ? Number(c.getAttribute('value')) : n + 1;
+    if (c === li) break;
+  }
+  if (type.endsWith('roman') && n > 0 && n < 4000) {
+    let r = '';
+    for (let v = n, i = 0; v > 0; i++) while (v >= ROMAN[i][0]) { r += ROMAN[i][1]; v -= ROMAN[i][0]; }
+    return (type.startsWith('upper') ? r.toUpperCase() : r) + '.';
+  }
+  if (/alpha|latin/.test(type) && n > 0 && n <= 26) return String.fromCharCode((type.startsWith('upper') ? 64 : 96) + n) + '.';
+  return `${n}.`;
+}
+
 /**
  * Глава из скрытого DOM → список стилей и блоков для Java.
  * Блоки и смещения в них считаются так же, как в веб-читалке (collectBlocks, без мягких переносов).
@@ -102,7 +125,8 @@ function serialize(box, blocks, s, limit = Infinity) {
       let mb = px(cs.marginBottom);
       let firstOk = true;
       let lastOk = true;
-      for (let e = el; e && e !== box; e = e.parentElement) {
+      const stop = el.closest('td,th') || box; // в ячейке отступы считаются от её края
+      for (let e = el; e && e !== stop; e = e.parentElement) {
         const q = css(e);
         l += px(q.marginLeft) + px(q.paddingLeft);
         r += px(q.marginRight) + px(q.paddingRight);
@@ -165,15 +189,60 @@ function serialize(box, blocks, s, limit = Infinity) {
       }
     }
     Object.assign(item, { t: text, r: runs, br, at });
+    const li = el.closest('li');
+    if (li && !marked.has(li)) {
+      marked.add(li);
+      const mk = marker(li, css(li).listStyleType);
+      if (mk) item.mk = mk;
+    }
     out.push(item);
   };
   let chars = 0;
+  const marked = new Set();
+  let tables = 0;
+  /** Таблица: у каждого блока ячейки — место в сетке; пустые ячейки тоже нужны ради рамки. */
+  const table = (el) => {
+    const id = tables++;
+    const busy = [];
+    const cells = [];
+    let cols = 0;
+    [...el.rows].forEach((tr, row) => {
+      let col = 0;
+      for (const cell of tr.cells) {
+        while (busy[row]?.[col]) col++;
+        const span = Math.max(1, cell.colSpan);
+        for (let y = row; y < row + Math.max(1, cell.rowSpan); y++) {
+          busy[y] ||= [];
+          for (let x = col; x < col + span; x++) busy[y][x] = true;
+        }
+        cells.push({ cell, row, col, span });
+        col += span;
+        cols = Math.max(cols, col);
+      }
+    });
+    const gap = px(css(el).marginTop);
+    if (el.caption) walk(el.caption);
+    for (const { cell, row, col, span } of cells) {
+      const from = out.length;
+      const b = index.get(cell);
+      if (b !== undefined) block(cell, b);
+      walk(cell);
+      if (out.length === from) out.push({ sp: 1, s: style(cell, false) });
+      const q = css(cell);
+      const tb = [id, row, col, span, cols, px(q.paddingLeft), px(q.paddingTop), argb(q.borderTopColor), gap];
+      for (let k = from; k < out.length; k++) out[k].tb = tb;
+    }
+  };
   const walk = (node) => {
     for (const c of node.children) {
       if (chars > limit) return;
       chars += c.firstElementChild ? 0 : c.textContent.length;
       const b = index.get(c);
-      if (b !== undefined) {
+      if (c.tagName === 'TABLE' && !c.parentElement.closest('table') && c.rows.length) {
+        table(c);
+      } else if (c.tagName === 'HR') {
+        out.push({ hr: 1, s: style(c, true), hc: argb(css(c).borderTopColor) });
+      } else if (b !== undefined) {
         block(c, b);
         if (c.tagName !== 'FIGURE') walk(c);
       } else if (c.classList.contains('empty')) {
