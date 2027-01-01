@@ -419,6 +419,28 @@ function coverEl(rec, withProgress = false) {
   );
 }
 
+// ---- дата прочтения, проставляемая вручную (временно: для переноса из старой читалки; поле rec.readAt = 'ГГГГ-ММ-ДД')
+const ruDate = (iso) => iso.split('-').reverse().join('.');
+function readDateEl(rec, changed) {
+  const now = new Date();
+  const today = new Date(now - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  const input = el('input', { type: 'date', class: 'text-input', min: '1990-01-01', max: today, 'aria-label': 'Дата прочтения' });
+  input.value = rec.readAt || '';
+  const clear = el('button', { class: 'icon-btn', 'aria-label': 'Убрать дату', onclick: () => { input.value = ''; store(); } }, iconEl('i-close'));
+  clear.hidden = !rec.readAt;
+  const store = () => {
+    // пока год набирают с клавиатуры, в поле бывает «0002» — такое не сохраняем
+    if (input.value && (input.value < input.min || input.value > today)) return;
+    if (input.value) rec.readAt = input.value;
+    else delete rec.readAt;
+    clear.hidden = !rec.readAt;
+    library.save(rec).catch(() => toast('Не удалось сохранить дату'));
+    changed();
+  };
+  input.addEventListener('change', store);
+  return el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Прочитано' }), el('div', { class: 'bc-read' }, input, clear));
+}
+
 /** Карточка книги: описание из первых страниц, кнопки «Читать» и «Закрыть». */
 async function openCard(rec) {
   const chips = (arr, cls) => el('div', { class: 'bc-chips ' + cls }, arr.map((t) => el('span', { class: 'bc-chip', text: t })));
@@ -480,6 +502,7 @@ async function openCard(rec) {
           : null,
         i.fandom?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: i.fandom.length > 1 ? 'Фэндомы' : 'Фэндом' }), chips(i.fandom, 'fandom')) : null,
         i.pairing ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Пэйринг и персонажи' }), el('div', { class: 'bc-pairing', text: i.pairing })) : null,
+        readDateEl(rec, () => { dirty = true; }),
       ),
     ].filter(Boolean));
     body.replaceChildren(
@@ -527,7 +550,7 @@ let libRecs = []; // последний список записей: нужен 
 const cardCache = new Map(); // id → { sig, el, rec }: карточки не пересоздаются при каждой перерисовке
 const hashOf = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 function cardFor(rec) {
-  const sig = `${rec.title}\n${rec.author || ''}\n${rec.thumb ? rec.thumb.length : 0}\n${rec.percent > 0 ? pct(rec.percent) : ''}`;
+  const sig = `${rec.title}\n${rec.author || ''}\n${rec.thumb ? rec.thumb.length : 0}\n${rec.percent > 0 ? pct(rec.percent) : ''}\n${rec.readAt || ''}`;
   let c = cardCache.get(rec.id);
   if (!c || c.sig !== sig) {
     c = { sig, rec };
@@ -535,7 +558,7 @@ function cardFor(rec) {
       'button',
       { class: 'card-open', onclick: () => openCard(c.rec), 'aria-label': `О книге: ${rec.title}` },
       coverEl(rec, true),
-      el('div', { class: 'p', text: rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
+      el('div', { class: 'p', text: rec.readAt ? `Прочитано ${ruDate(rec.readAt)}` : rec.percent > 0 ? `Прочитано ${pct(rec.percent)}` : 'Не начата' }),
     );
     // вариант снега на книге закреплён за файлом, а не за местом в списке
     const h = hashOf(rec.id);
@@ -1891,6 +1914,18 @@ $('#lib-search').addEventListener('input', (e) => {
 $('#lib-search').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') e.target.blur();
 });
+// на планшете поиск и сортировка живут в шапке. Смотрим на размер экрана, а не окна:
+// открытая клавиатура уменьшает окно, и поле поиска не должно из-за этого переезжать
+function placeLibTools() {
+  const wide = Math.min(screen.width, screen.height) >= 600;
+  const head = $('.lib-head');
+  if (wide === head.classList.contains('wide')) return;
+  head.classList.toggle('wide', wide);
+  if (wide) head.insertBefore($('#lib-tools'), head.querySelector('.lib-actions'));
+  else $('#folder-banner').after($('#lib-tools'));
+}
+placeLibTools();
+window.addEventListener('resize', placeLibTools);
 $('#lib-sort').value = libView.sort;
 $('#lib-sort').addEventListener('change', (e) => {
   libView.sort = e.target.value;
