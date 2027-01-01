@@ -312,7 +312,7 @@ public class FoPage extends View {
         return r;
     }
 
-    private static List<FoLayout.Block> parseBlocks(String json) throws Exception {
+    private List<FoLayout.Block> parseBlocks(String json) throws Exception {
         JSONArray a = new JSONArray(json);
         List<FoLayout.Block> out = new ArrayList<>(a.length());
         for (int i = 0; i < a.length(); i++) {
@@ -347,6 +347,17 @@ public class FoPage extends View {
             }
             JSONArray dc = o.optJSONArray("dc");
             b.tail = o.optInt("tail") == 1;
+            if (o.has("mk")) b.marker = o.getString("mk");
+            b.hr = o.optInt("hr") == 1;
+            if (o.has("hc")) b.color = (int) o.getLong("hc");
+            JSONArray tb = o.optJSONArray("tb");
+            if (tb != null) {
+                b.tb = new int[]{tb.getInt(0), tb.getInt(1), tb.getInt(2), tb.getInt(3), tb.getInt(4)};
+                b.padX = (float) tb.getDouble(5) * u; // из веба приходят CSS-пиксели
+                b.padY = (float) tb.getDouble(6) * u;
+                b.color = (int) tb.getLong(7);
+                b.tableGap = (float) tb.getDouble(8) * u;
+            }
             if (dc != null) {
                 b.dropLen = dc.getInt(0);
                 b.dropStyle = dc.getInt(1);
@@ -481,6 +492,7 @@ public class FoPage extends View {
 
     private void drawPage(Canvas cv, int pg, int w, int h) {
         paper(cv, w, h);
+        boxes(cv, pg);
         marksFor(cv, pg, "under", w, h);
         float oy = originY() + vy;
         Paint hp = new Paint();
@@ -502,6 +514,11 @@ public class FoPage extends View {
                 Bitmap b = bitmap(l.img, l.iw);
                 if (b != null) cv.drawBitmap(b, null, new RectF(x + l.x, y, x + l.x + l.iw, y + l.ih), img);
                 continue;
+            }
+            if (l.marker != null) {
+                use(l.st);
+                text.setColor(l.st.color);
+                cv.drawText(l.marker, x + l.markerX - text.measureText(l.marker) - l.st.size * .45f, y + l.base, text);
             }
             for (FoLayout.Frag f : l.frags) {
                 float base = y + l.base - f.st.va;
@@ -538,6 +555,21 @@ public class FoPage extends View {
             }
         }
         if (tex != null && texOver) tile(cv, w, h, texBlend, texAlpha);
+    }
+
+    /** Рамки таблиц и горизонтальные черты. */
+    private void boxes(Canvas cv, int pg) {
+        if (res.boxes.isEmpty()) return;
+        float oy = originY() + vy;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        p.setStrokeWidth(Math.max(1, u));
+        for (FoLayout.Box b : res.boxes) {
+            if (b.col / perPage != pg) continue;
+            float x = colX(b.col) + b.x, y = oy + b.y;
+            p.setColor(b.color);
+            p.setStyle(b.stroke ? Paint.Style.STROKE : Paint.Style.FILL);
+            cv.drawRect(x, y, x + b.w, y + (b.stroke ? b.h : Math.max(1, u)), p);
+        }
     }
 
     private Bitmap snap(int pg) {
@@ -868,7 +900,8 @@ public class FoPage extends View {
             for (FoLayout.Line l : res.lines) {
                 if (l.col / perPage != page || l.b < 0 || l.img != null) continue;
                 float cx = colX(l.col);
-                float dx = x < cx ? cx - x : (x > cx + colW ? x - cx - colW : 0);
+                float left = cx + l.cellX, width = l.cellW > 0 ? l.cellW : colW;
+                float dx = x < left ? left - x : (x > left + width ? x - left - width : 0);
                 float dy = y < l.y ? l.y - y : (y > l.y + l.h ? y - l.y - l.h : 0);
                 float d = dy + dx * 4;
                 if (d < bd) {

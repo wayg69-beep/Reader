@@ -41,6 +41,18 @@ final class FoLayout {
         float space;                  // высота пустой строки
         int dropLen, dropStyle;       // буквица: сколько первых символов и каким оформлением
         boolean tail;                 // начало следующей главы в пустой правой колонке
+        String marker;                // маркер или номер пункта списка
+        boolean hr;                   // горизонтальная черта
+        int color = 0xFF808080;       // цвет черты и рамок ячеек
+        int[] tb;                     // ячейка таблицы: {таблица, строка, столбец, объединено столбцов, всего столбцов}
+        float padX, padY, tableGap;
+    }
+
+    /** Рамка ячейки (stroke) или черта; координаты внутри колонки. */
+    static final class Box {
+        int col, color;
+        float x, y, w, h;
+        boolean stroke;
     }
 
     interface Measure {
@@ -68,9 +80,13 @@ final class FoLayout {
         String img;
         float iw, ih;
         Style st;
+        float cellX, cellW;     // границы ячейки таблицы внутри колонки (вне таблиц cellW = 0)
+        String marker;
+        float markerX;          // где начинается текст пункта: маркер стоит левее
     }
 
     static final class Result {
+        final List<Box> boxes = new ArrayList<>();
         final List<Line> lines = new ArrayList<>();
         int columns = 1;
         boolean tail; // в пустой колонке уместилось начало следующей главы
@@ -437,34 +453,73 @@ final class FoLayout {
                 y = 0;
                 prevMb = 0;
             }
-            if (bl.space > 0) {
+            if (bl.space > 0 && bl.tb == null) {
                 if (y > 0) y += bl.space;
                 continue;
+            }
+            if (bl.hr) {
+                float gap = y > 0 ? Math.max(prevMb, st.mt) : 0;
+                if (y > 0 && y + gap + 2 > colH) {
+                    col++;
+                    y = 0;
+                    gap = 0;
+                }
+                if (tailCol >= 0 && col > tailCol) break;
+                y += gap;
+                Box x = new Box();
+                x.col = col;
+                x.color = bl.color;
+                x.x = st.left;
+                x.y = y;
+                x.w = Math.max(1, colW - st.left - st.right);
+                x.h = 1;
+                r.boxes.add(x);
+                y += 2;
+                prevMb = st.mb;
+                continue;
+            }
+            if (bl.tb != null) {
+                int end = bi + 1;
+                while (end < blocks.size() && blocks.get(end).tb != null && blocks.get(end).tb[0] == bl.tb[0] && blocks.get(end).tail == bl.tail) end++;
+                Table t = table(blocks.subList(bi, end), styles, m, colW, colH);
+                if (t != null) {
+                    if (y > 0) y += Math.max(prevMb, bl.tableGap);
+                    for (int k = 0; k < t.heights.length; k++) {
+                        if (y > 0 && y + t.heights[k] > colH) {
+                            col++;
+                            y = 0;
+                        }
+                        if (tailCol >= 0 && col > tailCol) break chapter;
+                        for (Line l : t.lines.get(k)) {
+                            l.col = col;
+                            l.y += y;
+                            r.lines.add(l);
+                        }
+                        for (Box x : t.boxes.get(k)) {
+                            x.col = col;
+                            x.y = y;
+                            r.boxes.add(x);
+                        }
+                        y += t.heights[k];
+                    }
+                    prevMb = bl.tableGap;
+                    bi = end - 1;
+                    continue;
+                }
+                // строка выше колонки — такую таблицу показываем ячейками друг под другом
+                if (bl.space > 0 || bl.text.isEmpty() && bl.img == null) continue;
             }
             if (st.brk && (y > 0 || col % perPage != 0) && !(col == lead && y == 0)) {
                 if (bl.tail) break;
                 col = (col / perPage + 1) * perPage;
                 y = 0;
             }
-            List<Line> ls;
-            if (bl.img != null) {
-                float[] sz = m.image(bl.img);
-                if (sz == null || sz[0] <= 0 || sz[1] <= 0) continue;
-                float k = Math.min(1f, Math.min(colW / sz[0], (colH - 6) / sz[1]));
-                Line l = new Line();
-                l.b = bl.b;
-                l.st = st;
-                l.img = bl.img;
-                l.iw = sz[0] * k;
-                l.ih = sz[1] * k;
-                l.h = l.ih;
-                l.x = (colW - l.iw) / 2;
-                ls = new ArrayList<>();
-                ls.add(l);
-            } else {
-                ls = lines(bl, styles, m, colW);
-            }
+            List<Line> ls = blockLines(bl, styles, m, colW, colH);
             if (ls.isEmpty()) continue;
+            if (bl.marker != null) {
+                ls.get(0).marker = bl.marker;
+                ls.get(0).markerX = st.left;
+            }
             float gap = y > 0 ? Math.max(prevMb, st.mt) : 0;
             float total = 0;
             for (Line l : ls) total += l.h;
@@ -507,6 +562,122 @@ final class FoLayout {
         r.tail = tailCol >= 0 && !r.lines.isEmpty() && r.lines.get(r.lines.size() - 1).col == tailCol;
         r.columns = tailCol >= 0 ? own : r.lines.isEmpty() ? lead + 1 : r.lines.get(r.lines.size() - 1).col + 1;
         return r;
+    }
+
+    private static List<Line> blockLines(Block bl, Style[] styles, Measure m, float colW, float colH) {
+        if (bl.img == null) return lines(bl, styles, m, colW);
+        List<Line> ls = new ArrayList<>();
+        float[] sz = m.image(bl.img);
+        if (sz == null || sz[0] <= 0 || sz[1] <= 0) return ls;
+        float k = Math.min(1f, Math.min(colW / sz[0], (colH - 6) / sz[1]));
+        Line l = new Line();
+        l.b = bl.b;
+        l.st = styles[bl.style];
+        l.img = bl.img;
+        l.iw = sz[0] * k;
+        l.ih = sz[1] * k;
+        l.h = l.ih;
+        l.x = (colW - l.iw) / 2;
+        ls.add(l);
+        return ls;
+    }
+
+    // ------------------------------------------------------------------ таблицы
+    private static final class Table {
+        float[] heights;
+        final List<List<Line>> lines = new ArrayList<>();  // по строкам таблицы; y — от верха строки
+        final List<List<Box>> boxes = new ArrayList<>();
+    }
+
+    /** Ширины столбцов — как у браузера: по содержимому, а если не влезает, поровну ужимаются «лишние» части. */
+    private static Table table(List<Block> cells, Style[] styles, Measure m, float colW, float colH) {
+        int cols = Math.max(1, cells.get(0).tb[4]), rows = 0;
+        float[] min = new float[cols], pref = new float[cols];
+        Style[] left = new Style[styles.length];
+        for (int i = 0; i < styles.length; i++) {
+            left[i] = styles[i].copy();
+            left[i].align = LEFT;
+        }
+        for (Block b : cells) {
+            rows = Math.max(rows, b.tb[1] + 1);
+            if (b.tb[3] != 1 || b.tb[2] >= cols || b.space != 0) continue;
+            Style st = styles[b.style];
+            float longest = 0, natural = 0;
+            for (String word : b.text.split("\\s+")) longest = Math.max(longest, m.width(st, word));
+            for (Line l : blockLines(b, left, m, 100000, colH)) {
+                if (l.img != null) natural = Math.max(natural, Math.min(l.iw, colW));
+                for (Frag f : l.frags) natural = Math.max(natural, f.x + f.w);
+            }
+            float extra = 2 * b.padX + st.left + st.right + 2;
+            min[b.tb[2]] = Math.max(min[b.tb[2]], longest + extra + st.indent);
+            pref[b.tb[2]] = Math.max(pref[b.tb[2]], natural + extra);
+        }
+        float sumMin = 0, sumPref = 0;
+        for (int i = 0; i < cols; i++) {
+            pref[i] = Math.max(pref[i], Math.max(min[i], 16));
+            min[i] = Math.max(min[i], 16);
+            sumMin += min[i];
+            sumPref += pref[i];
+        }
+        float[] x = new float[cols + 1];
+        for (int i = 0; i < cols; i++) {
+            float w = sumPref <= colW ? pref[i]
+                    : sumMin >= colW ? min[i] * colW / sumMin
+                    : min[i] + (pref[i] - min[i]) * (colW - sumMin) / (sumPref - sumMin);
+            x[i + 1] = x[i] + w;
+        }
+        Table t = new Table();
+        t.heights = new float[rows];
+        for (int r = 0; r < rows; r++) {
+            List<Line> ls = new ArrayList<>();
+            List<Box> bx = new ArrayList<>();
+            float height = 0, y = 0, prevMb = 0;
+            int column = -1;
+            for (Block b : cells) {
+                if (b.tb[1] != r || b.tb[2] >= cols) continue;
+                float cx = x[b.tb[2]], cw = x[Math.min(cols, b.tb[2] + b.tb[3])] - cx;
+                if (b.tb[2] != column) {
+                    column = b.tb[2];
+                    y = b.padY;
+                    prevMb = 0;
+                    Box box = new Box();
+                    box.stroke = true;
+                    box.color = b.color;
+                    box.x = cx;
+                    box.w = cw;
+                    bx.add(box);
+                }
+                Style st = styles[b.style];
+                if (b.space != 0) continue;
+                List<Line> own = blockLines(b, styles, m, Math.max(8, cw - 2 * b.padX), colH);
+                if (own.isEmpty()) {
+                    height = Math.max(height, y + b.padY);
+                    continue;
+                }
+                if (y > b.padY) y += Math.max(prevMb, st.mt);
+                if (b.marker != null) own.get(0).marker = b.marker;
+                for (Line l : own) {
+                    float dx = cx + b.padX;
+                    l.x += dx;
+                    for (Frag f : l.frags) f.x += dx;
+                    l.cellX = cx;
+                    l.cellW = cw;
+                    l.markerX = dx + st.left;
+                    l.y = y;
+                    y += l.h;
+                    ls.add(l);
+                }
+                prevMb = st.mb;
+                height = Math.max(height, y + b.padY);
+            }
+            if (height == 0) height = cells.get(0).padY * 2 + styles[cells.get(0).style].lh;
+            if (height > colH) return null;
+            for (Box box : bx) box.h = height;
+            t.heights[r] = height;
+            t.lines.add(ls);
+            t.boxes.add(bx);
+        }
+        return t;
     }
 
     // ------------------------------------------------------------------ позиции
