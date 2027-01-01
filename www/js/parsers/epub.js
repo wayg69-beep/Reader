@@ -253,6 +253,10 @@ export async function parseEPUB(zip, fileName = '') {
     }
     if (!info.desc && olines.length) info.desc = olines.join('\n');
     if (info.authorHint && !author) author = info.authorHint;
+    const year = (byLocal(opf, 'date').map(textOf)[0] || '').match(/^\s*(\d{4})/);
+    if (year) info.year = year[1];
+    const subjects = byLocal(opf, 'subject').map(textOf).filter(Boolean).slice(0, 12);
+    if (subjects.length) info.genres = subjects;
   } catch {
     info = {};
   }
