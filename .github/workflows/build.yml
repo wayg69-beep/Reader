@@ -76,6 +76,18 @@ jobs:
           fi
           grep -n "EXTERNAL_STORAGE" "$MF"
           grep -q MANAGE_EXTERNAL_STORAGE "$MF"
+      - name: Manifest link with Polka (library provider)
+        run: |
+          python3 - << 'PY'
+          p = 'android/app/src/main/AndroidManifest.xml'
+          s = open(p, encoding='utf-8').read()
+          if 'EcoProvider' not in s:
+              s = s.replace('</application>', '    <provider android:name=".EcoProvider" android:authorities="com.alreader.webreader.eco" android:exported="true" />\n    </application>', 1)
+          if 'app.polka.tracker' not in s:
+              s = s.replace('</manifest>', '    <queries>\n        <package android:name="app.polka.tracker" />\n    </queries>\n</manifest>', 1)
+          open(p, 'w', encoding='utf-8').write(s)
+          PY
+          grep -n -E "EcoProvider|app.polka.tracker" android/app/src/main/AndroidManifest.xml
       - name: Inject native plugin (brightness, fullscreen, files, back gesture)
         run: |
           PKG_DIR="android/app/src/main/java/com/alreader/webreader"
