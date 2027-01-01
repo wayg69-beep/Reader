@@ -13,6 +13,16 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     @Override
+    protected void onNewIntent(android.content.Intent intent) {
+        super.onNewIntent(intent);
+        EcoPlugin.handle(this, intent);
+        if (bridge != null && bridge.getWebView() != null) {
+            final WebView web = bridge.getWebView();
+            web.post(() -> web.evaluateJavascript("window.dispatchEvent(new Event('fo-eco'))", null));
+        }
+    }
+
+    @Override
     public void onResume() {
         super.onResume();
         // После возврата в приложение заставляем окно заново применить отступы и перерисоваться.
@@ -29,6 +39,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(ReaderNativePlugin.class);
+        registerPlugin(EcoPlugin.class);
+        if (savedInstanceState == null) EcoPlugin.handle(this, getIntent()); // книга из «Полки»
         // Прозрачные строка состояния и навигация, страница рисуется под ними (на Android 15+ это и так включено).
         // Только на телефонах: на планшете (ширина от 600dp) оставляем поведение как до мобильной правки.
         final boolean phone = getResources().getConfiguration().smallestScreenWidthDp < 600;
