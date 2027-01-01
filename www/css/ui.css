@@ -613,3 +613,29 @@ html:has(#reader[hidden]) .bc-blur, html:has(#reader[hidden]) .panel-scrim.blur 
   .bc-pairing { font-size: 13.5px; }
   .bc-desc { font-size: 14px; padding: 12px 14px; }
 }
+
+/* ---------- планшет: поиск и сортировка в шапке ---------- */
+.lib-head.wide { gap: 16px; }
+.lib-head.wide h1 { flex: none; }
+.lib-head.wide .lib-tools { flex: 1; min-width: 0; max-width: 620px; margin: 0 auto; }
+.lib-head.wide .lib-tools[hidden] { display: none; }
+.lib-head.wide .lib-tools input, .lib-head.wide .lib-tools select { min-height: 44px; border-radius: 18px; }
+.lib-head.wide .lib-tools select { flex: none; max-width: 230px; }
+.lib-head.wide .lib-actions { flex: none; margin-left: auto; }
+.lib-actions .ic.narrow { display: none; }
+/* в вертикальном положении кнопкам оставляем только значки, чтобы поиску хватило места */
+@media (max-width: 999px) {
+  .lib-head.wide { gap: 10px; }
+  .lib-head.wide .lib-tools select { width: 176px; }
+  .lib-head.wide h1 { font-size: 20px; }
+  .lib-head.wide .lib-actions .btn span { display: none; }
+  .lib-head.wide .lib-actions .btn { padding: 9px 13px; }
+  /* иначе «Открыть книгу» и «Папка» — два одинаковых значка */
+  .lib-head.wide #btn-open .ic { display: none; }
+  .lib-head.wide #btn-open .ic.narrow { display: block; }
+}
+
+/* дата прочтения в карточке книги */
+.bc-read { display: flex; align-items: center; gap: 8px; }
+.bc-read input { flex: 0 1 220px; min-width: 0; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--ui-line); background: var(--field); color: var(--ui-fg); }
+:root[data-theme="dark"] .bc-read input { color-scheme: dark; }
