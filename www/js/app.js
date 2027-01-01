@@ -9,6 +9,7 @@ import { createSettingsUI } from './settings-ui.js';
 import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
+import { initEco, syncWithPolka } from './eco.js';
 import './glass-select.js';
 import { frostEls } from './frost.js';
 import { hasInfo, quickFb2Info } from './bookinfo.js';
@@ -345,7 +346,7 @@ const fontsApi = {
   },
 };
 
-const settingsUI = createSettingsUI({ openPanel, iconEl, commit, toast, fonts: fontsApi });
+const settingsUI = createSettingsUI({ openPanel, iconEl, commit, toast, fonts: fontsApi, syncPolka: NATIVE ? syncWithPolka : null });
 function openSettings(page) {
   if (panels.right) return; // уже открыты (например, долгий тап по зоне «Настройки»)
   settingsUI(page);
@@ -2130,6 +2131,17 @@ if ('serviceWorker' in navigator && !window.Capacitor && location.protocol.start
   await renderLibrary();
   setTimeout(() => indexer.kick(), 3000);
   checkFolder();
+  initEco({
+    toast,
+    addToLibrary,
+    isReading: () => !readerEl.hidden,
+    open: async (id) => {
+      for (let i = 0; i < 12 && layers.length; i++) closeTopLayer();
+      if (!readerEl.hidden) { flush(); closeReader(); }
+      await openBook(id);
+    },
+    pageCount: (rec, all) => pagesOf(rec, layoutKey(reader.s || {}), charsPerPage(all, layoutKey(reader.s || {})))?.n,
+  });
   if (library.inMemory) toast('Хранилище браузера недоступно: библиотека будет работать только до закрытия страницы', 5000);
   window.__alreader = { reader, state, cfg }; // удобно для отладки в консоли
 })();

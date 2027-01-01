@@ -196,6 +196,31 @@ export function linesOf(el, limit = 120) {
 export const hasInfo = (i) => !!i && !!(i.desc || i.fandom?.length || i.tags?.length || i.pairing);
 
 /** Быстрый разбор начала FB2 (первые сотни КБ) — без построения DOM всей книги. */
+const GENRES = {
+  sf: 'фантастика', sf_fantasy: 'фэнтези', sf_history: 'альтернативная история', sf_action: 'боевая фантастика',
+  sf_social: 'социальная фантастика', sf_horror: 'ужасы', sf_humor: 'юмористическая фантастика', sf_space: 'космическая фантастика',
+  popadanec: 'попаданцы', popadantsy: 'попаданцы', city_fantasy: 'городское фэнтези', love_sf: 'любовная фантастика',
+  detective: 'детектив', det_classic: 'классический детектив', thriller: 'триллер', adventure: 'приключения',
+  love: 'любовный роман', love_contemporary: 'современный любовный роман', love_history: 'исторический любовный роман',
+  prose_classic: 'классика', prose_contemporary: 'современная проза', prose_history: 'историческая проза',
+  poetry: 'поэзия', dramaturgy: 'драматургия', child_tale: 'сказки', children: 'детская литература',
+  sci_history: 'история', sci_psychology: 'психология', nonf_biography: 'биографии', humor: 'юмор', fanfiction: 'фанфик',
+};
+
+/** Год, жанры и серия из метаданных FB2 — для карточки в «Полке». */
+export function fb2Meta(xml) {
+  const ti = (/<title-info[^>]*>([\s\S]*?)<\/title-info>/i.exec(xml) || [])[1] || '';
+  const meta = {};
+  const date = /<date([^>]*)>([^<]*)<\/date>|<date([^>]*)\/>/i.exec(ti);
+  const year = date && ((date[2] || '').match(/(1[5-9]|20)\d\d/) || (date[1] || date[3] || '').match(/(1[5-9]|20)\d\d/));
+  if (year) meta.year = year[0];
+  const genres = [...ti.matchAll(/<genre[^>]*>([^<]+)<\/genre>/gi)].map((m) => m[1].trim()).map((g) => GENRES[g.toLowerCase()] || (/[а-яё]/i.test(g) ? g : '')).filter(Boolean);
+  if (genres.length) meta.genres = [...new Set(genres)];
+  const seq = /<sequence[^>]*\bname="([^"]+)"/i.exec(ti);
+  if (seq) meta.series = seq[1];
+  return meta;
+}
+
 export function quickFb2Info(xml) {
   const tag = (s, t) => (new RegExp('<' + t + '[^>]*>([\\s\\S]*?)</' + t + '>', 'i').exec(s) || [])[1] || '';
   const text = (s) => clean(s.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&'));
