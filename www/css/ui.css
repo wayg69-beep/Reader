@@ -29,14 +29,14 @@
 
 body { background: var(--ui-bg); letter-spacing: .005em; }
 body::before {
-  content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  content: ""; position: fixed; top: 0; left: 0; right: 0; height: var(--full-h, 100%); z-index: -1; pointer-events: none;
   background:
     radial-gradient(60% 46% at 12% -4%, hsl(var(--h1) 92% 56% / var(--orb)), transparent 72%),
     radial-gradient(52% 52% at 104% 26%, hsl(var(--h2) 90% 60% / var(--orb)), transparent 72%),
     radial-gradient(70% 55% at 28% 112%, hsl(var(--h1) 85% 52% / calc(var(--orb) * .8)), transparent 72%);
 }
 .ic { stroke-width: 1.75; }
-#snow { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 120; pointer-events: none; transition: opacity .9s ease; }
+#snow { position: fixed; top: 0; left: 0; width: 100%; height: var(--full-h, 100%); z-index: 120; pointer-events: none; transition: opacity .9s ease; }
 
 /* ---------- стекло ---------- */
 .panel, .sheet, .bar, #note, #toast {
@@ -654,3 +654,12 @@ html:has(#reader[hidden]) .bc-blur, html:has(#reader[hidden]) .panel-scrim.blur 
 .peek-btn[hidden] { display: none; }
 .panel.modal.peek, .panel.modal.in.peek { opacity: .08; }
 html.peeking .panel-scrim.blur { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; background: transparent !important; }
+
+/* крестик в полях поиска */
+.sx { position: relative; display: flex; flex: 1; min-width: 0; }
+.sx > input { flex: 1; width: 100%; min-width: 0; }
+.sx > input:not(:placeholder-shown) { padding-right: 42px !important; }
+.sx-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); display: grid; place-items: center; width: 36px; height: 36px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: inherit; opacity: .7; }
+.sx-clear .ic { width: 18px; height: 18px; }
+.sx > input:placeholder-shown + .sx-clear { display: none; }
+.sheet-body .sx { flex: none; }
