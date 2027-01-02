@@ -9,6 +9,7 @@ import { texInfo } from './textures.js';
 import { Highlighter } from './highlight.js';
 import { Doodler } from './doodle.js';
 import { PageCounter } from './pagecount.js';
+import { foldText, swapLayout } from './search.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -1542,8 +1543,18 @@ export class Reader {
   }
 
   /** Поиск по всей книге. Вызывает onResult для каждого совпадения. */
-  async search(query, { onResult, onProgress, signal, limit = 300 }) {
-    const q = query.toLowerCase();
+  async search(query, opts) {
+    const found = await this.searchExact(query, opts);
+    // ничего нет — возможно, запрос набран в другой раскладке
+    if (found || opts.signal?.aborted) return found;
+    const other = swapLayout(query);
+    return other === query ? 0 : this.searchExact(other, opts);
+  }
+
+  async searchExact(query, { onResult, onProgress, signal, limit = 300 }) {
+    // регистр, ё/е, апострофы, тире, кавычки и пробелы при сравнении не важны
+    const q = foldText(query).s;
+    if (!q.trim()) return 0;
     let found = 0;
     for (let ch = 0; ch < this.book.chapters.length; ch++) {
       if (signal?.aborted) return found;
@@ -1554,13 +1565,16 @@ export class Reader {
       const blocks = collectBlocks(tpl.content);
       for (let b = 0; b < blocks.length; b++) {
         const text = blocks[b].textContent;
-        const low = text.toLowerCase();
+        const { s, at } = foldText(text);
         let from = 0;
         let idx;
-        while ((idx = low.indexOf(q, from)) !== -1) {
-          const a = Math.max(0, idx - 40);
-          const snippet = (a > 0 ? '…' : '') + text.slice(a, idx + q.length + 60).replace(/\s+/g, ' ');
-          onResult({ ch, b, o: idx, len: q.length, snippet, hitAt: idx - a + (a > 0 ? 1 : 0) });
+        while ((idx = s.indexOf(q, from)) !== -1) {
+          const o = at[idx];
+          const len = at[idx + q.length - 1] + 1 - o; // смещения — в тексте без мягких переносов
+          const plain = text.replace(/\u00ad/g, '');
+          const a = Math.max(0, o - 40);
+          const snippet = (a > 0 ? '…' : '') + plain.slice(a, o + len + 60).replace(/\s+/g, ' ');
+          onResult({ ch, b, o, len, snippet, hitAt: o - a + (a > 0 ? 1 : 0) });
           if (++found >= limit) return found;
           from = idx + q.length;
         }

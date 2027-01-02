@@ -12,6 +12,8 @@ import * as native from './native.js';
 import { initEco, polkaPage, addToPolka } from './eco.js';
 import './glass-select.js';
 import { frostEls } from './frost.js';
+import { matcher, smartFilter } from './search.js';
+import { readState } from './eco.js';
 import { hasInfo, quickFb2Info } from './bookinfo.js';
 import { PageIndexer, layoutKey, putPages, totalChars, pagesOf, charsPerPage } from './pageindex.js';
 import { decodeText } from './util.js';
@@ -397,17 +399,39 @@ let filterUi = false;
 let refreshTimer = 0;
 const refreshLibLater = () => { clearTimeout(refreshTimer); refreshTimer = setTimeout(() => renderLibrary(), 700); };
 const collator = new Intl.Collator('ru', { sensitivity: 'base', numeric: true });
+// дочитанная книга (по выставленной дате или по месту чтения)
+const readDone = (r) => readState(r).st === 'done';
+const readTime = (r) => (r.readAt ? Date.parse(r.readAt + 'T12:00:00') : 0);
+// когда книгу читали: у дочитанной — выставленная дата, а не то, когда её последний раз открывали
+const recentTime = (r) => (r.readAt && readDone(r) ? readTime(r) : r.lastOpen || 0);
+const shownPart = (r) => (readDone(r) && r.readAt ? 1 : r.percent || 0);
 function sortBooks(list) {
   const by = {
-    recent: (a, b) => (b.lastOpen || 0) - (a.lastOpen || 0),
+    recent: (a, b) => recentTime(b) - recentTime(a),
     title: (a, b) => collator.compare(a.title || a.name, b.title || b.name),
     author: (a, b) => collator.compare(a.author || '\uffff', b.author || '\uffff') || collator.compare(a.title || '', b.title || ''),
-    added: (a, b) => (b.added || 0) - (a.added || 0),
-    progress: (a, b) => (b.percent || 0) - (a.percent || 0),
+    added: (a, b) => (readTime(b) || b.added || 0) - (readTime(a) || a.added || 0),
+    progress: (a, b) => shownPart(b) - shownPart(a),
   };
   return [...list].sort(by[libView.sort] || by.recent);
 }
 
+
+/** Крестик в поле поиска: виден, только когда там что-то набрано. */
+function clearable(input) {
+  if (!input.placeholder) input.placeholder = ' '; // по нему CSS узнаёт, пусто ли поле
+  const x = el('button', { type: 'button', class: 'sx-clear', 'aria-label': 'Стереть' }, iconEl('i-close'));
+  x.addEventListener('pointerdown', (e) => e.preventDefault()); // клавиатура не прячется
+  x.addEventListener('click', () => {
+    input.value = '';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  });
+  const wrap = el('span', { class: 'sx' });
+  if (input.parentNode) input.before(wrap);
+  wrap.append(input, x);
+  return wrap;
+}
 
 /** Обложка книги: своя картинка или цветная заглушка с названием и автором. */
 function coverEl(rec, withProgress = false) {
@@ -419,7 +443,7 @@ function coverEl(rec, withProgress = false) {
       : el('div', { class: 'ph-wrap' }, el('div', { class: 'ph-title', text: rec.title }), rec.author ? el('div', { class: 'ph-author', text: rec.author }) : null),
     el('i', { class: 'spine' }),
     ...frostEls(rec.title + rec.id, el),
-    withProgress && rec.percent > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(rec.percent * 100)}%` })) : null,
+    withProgress && shownPart(rec) > 0 ? el('div', { class: 'bar-progress' }, el('i', { style: `width:${Math.round(shownPart(rec) * 100)}%` })) : null,
   );
 }
 
@@ -556,7 +580,7 @@ let libRecs = []; // последний список записей: нужен 
 const cardCache = new Map(); // id → { sig, el, rec }: карточки не пересоздаются при каждой перерисовке
 const hashOf = (s) => { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
 function cardFor(rec) {
-  const sig = `${rec.title}\n${rec.author || ''}\n${rec.thumb ? rec.thumb.length : 0}\n${rec.percent > 0 ? pct(rec.percent) : ''}\n${rec.readAt || ''}`;
+  const sig = `${rec.title}\n${rec.author || ''}\n${rec.thumb ? rec.thumb.length : 0}\n${rec.percent > 0 ? pct(rec.percent) : ''}\n${rec.readAt || ''}\n${shownPart(rec).toFixed(3)}`;
   let c = cardCache.get(rec.id);
   if (!c || c.sig !== sig) {
     c = { sig, rec };
@@ -578,12 +602,12 @@ function cardFor(rec) {
 async function renderLibrary() {
   const all = await library.list();
   libRecs = all;
-  const q = libView.q.trim().toLowerCase();
+  const q = libView.q.trim();
   const key = layoutKey(reader.s || {});
   const cpp = charsPerPage(all, key);
   const fset = new Set(libView.fandoms);
-  const list = sortBooks(all).filter((r) => {
-    if (q && !`${r.title} ${r.author || ''} ${r.name}`.toLowerCase().includes(q)) return false;
+  const found = q ? smartFilter(all, q, (r) => `${r.title} ${r.author || ''} ${r.name}`) : all;
+  const list = sortBooks(found).filter((r) => {
     if (libView.range) {
       const pg = pagesOf(r, key, cpp);
       if (!pg || !inRange(pg.n)) return false;
@@ -886,7 +910,7 @@ function openFilters() {
   const done = el('button', { class: 'btn primary', onclick: () => sheet.close() }, 'Готово');
   body.append(
     el('div', { class: 'bc-label', text: 'Страницы' }), slider.el,
-    el('div', { class: 'bc-label', text: 'Фандомы' }), search, fandomBox,
+    el('div', { class: 'bc-label', text: 'Фандомы' }), clearable(search), fandomBox,
     note,
     el('div', { class: 'set-actions tight' }, clear, done),
   );
@@ -913,8 +937,8 @@ function openFilters() {
       }
     }
     for (const f of libView.fandoms) if (!map.has(f)) map.set(f, { name: f, n: 0 });
-    const q = fkey(search.value);
-    const items = [...map.entries()].filter(([k]) => !q || k.includes(q) || libView.fandoms.includes(k)).sort((a, b) => b[1].n - a[1].n || collator.compare(a[1].name, b[1].name));
+    const score = matcher(search.value);
+    const items = [...map.entries()].filter(([k, e]) => score(e.name) || libView.fandoms.includes(k)).sort((a, b) => b[1].n - a[1].n || collator.compare(a[1].name, b[1].name));
     fandomBox.replaceChildren(...(items.length ? items.map(([k, e]) => el('button', {
       class: 'bc-chip flt-chip' + (libView.fandoms.includes(k) ? ' on' : ''),
       onclick: () => { toggle(libView.fandoms, k); save(); },
@@ -1932,6 +1956,18 @@ function placeLibTools() {
 }
 placeLibTools();
 window.addEventListener('resize', placeLibTools);
+clearable($('#lib-search'));
+clearable($('#find-input'));
+// фон и снег держат высоту всего экрана: клавиатура уменьшает окно, но картинка не должна сдвигаться
+let bgW = 0;
+let bgH = 0;
+function pinBackground() {
+  if (innerWidth !== bgW) { bgW = innerWidth; bgH = 0; } // повернули экран — меряем заново
+  bgH = Math.max(bgH, innerHeight);
+  document.documentElement.style.setProperty('--full-h', bgH + 'px');
+}
+pinBackground();
+window.addEventListener('resize', pinBackground);
 $('#lib-sort').value = libView.sort;
 $('#lib-sort').addEventListener('change', (e) => {
   libView.sort = e.target.value;

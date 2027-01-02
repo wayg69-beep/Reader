@@ -93,7 +93,7 @@ const snow = (() => {
   };
   function size() {
     dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-    W = innerWidth; H = innerHeight;
+    W = innerWidth; H = Math.max(innerHeight, parseFloat(document.documentElement.style.getPropertyValue('--full-h')) || 0);
     cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
     fit();
   }
