@@ -639,3 +639,5 @@ html:has(#reader[hidden]) .bc-blur, html:has(#reader[hidden]) .panel-scrim.blur 
 .bc-read { display: flex; align-items: center; gap: 8px; }
 .bc-read input { flex: 0 1 220px; min-width: 0; padding: 8px 14px; border-radius: 14px; border: 1px solid var(--ui-line); background: var(--field); color: var(--ui-fg); }
 :root[data-theme="dark"] .bc-read input { color-scheme: dark; }
+
+.bc-polka { align-self: flex-start; margin-top: 10px; }
