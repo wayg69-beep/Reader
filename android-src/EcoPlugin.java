@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
+import android.provider.Settings;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -20,7 +21,7 @@ import org.json.JSONObject;
  * Связь с приложением «Полка»:
  *  - publish: снимок библиотеки в файл, который Полка читает через EcoProvider;
  *  - take: книга, которую Полка попросила добавить или открыть;
- *  - openPolka: кнопка «Синхронизировать» в настройках.
+ *  - device: номер устройства для снимка в облаке.
  */
 @CapacitorPlugin(name = "Eco")
 public class EcoPlugin extends Plugin {
@@ -57,15 +58,9 @@ public class EcoPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void openPolka(PluginCall call) {
+    public void device(PluginCall call) {
         JSObject r = new JSObject();
-        Intent i = getContext().getPackageManager().getLaunchIntentForPackage(POLKA);
-        if (i != null) {
-            i.putExtra("eco_sync", true);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            getContext().startActivity(i);
-        }
-        r.put("ok", i != null);
+        r.put("id", Settings.Secure.getString(getContext().getContentResolver(), Settings.Secure.ANDROID_ID));
         call.resolve(r);
     }
 
