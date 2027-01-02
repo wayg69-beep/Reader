@@ -9,7 +9,7 @@ import { createSettingsUI } from './settings-ui.js';
 import { colorField } from './colorpicker.js';
 import { attachGestures } from './gestures.js';
 import * as native from './native.js';
-import { initEco, syncWithPolka } from './eco.js';
+import { initEco, polkaPage, addToPolka } from './eco.js';
 import './glass-select.js';
 import { frostEls } from './frost.js';
 import { hasInfo, quickFb2Info } from './bookinfo.js';
@@ -346,7 +346,7 @@ const fontsApi = {
   },
 };
 
-const settingsUI = createSettingsUI({ openPanel, iconEl, commit, toast, fonts: fontsApi, syncPolka: NATIVE ? syncWithPolka : null });
+const settingsUI = createSettingsUI({ openPanel, iconEl, commit, toast, fonts: fontsApi, polkaPage: NATIVE ? polkaPage : null });
 function openSettings(page) {
   if (panels.right) return; // уже открыты (например, долгий тап по зоне «Настройки»)
   settingsUI(page);
@@ -434,6 +434,7 @@ function readDateEl(rec, changed) {
     if (input.value && (input.value < input.min || input.value > today)) return;
     if (input.value) rec.readAt = input.value;
     else delete rec.readAt;
+    rec.readSetAt = Date.now();
     clear.hidden = !rec.readAt;
     library.save(rec).catch(() => toast('Не удалось сохранить дату'));
     changed();
@@ -504,6 +505,7 @@ async function openCard(rec) {
         i.fandom?.length ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: i.fandom.length > 1 ? 'Фэндомы' : 'Фэндом' }), chips(i.fandom, 'fandom')) : null,
         i.pairing ? el('div', { class: 'bc-sec' }, el('div', { class: 'bc-label', text: 'Пэйринг и персонажи' }), el('div', { class: 'bc-pairing', text: i.pairing })) : null,
         readDateEl(rec, () => { dirty = true; }),
+        NATIVE ? el('button', { class: 'btn bc-polka', onclick: () => addToPolka(rec) }, 'Добавить в Полку') : null,
       ),
     ].filter(Boolean));
     body.replaceChildren(

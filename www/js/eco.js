@@ -3,6 +3,8 @@ import { library } from './store.js';
 import { decodeText } from './util.js';
 import { fb2Meta, quickFb2Info } from './bookinfo.js';
 import * as native from './native.js';
+import { el } from './util.js';
+import { polkaLogin, polkaLogout, polkaName, uploadSnapshot, sendCard } from './polka.js';
 
 let plugin = null;
 function P() {
@@ -47,6 +49,27 @@ async function smallCover(url) {
   return out;
 }
 
+// Что сейчас с книгой и когда это менялось (по времени «Полка» решает, чьи сведения свежее)
+export function readState(rec) {
+  const p = rec.percent || 0;
+  const moved = rec.progressAt || 0;
+  const dated = rec.readSetAt || 0;
+  const byPlace = p >= 0.98 ? 'done' : p > 0.005 ? 'in_progress' : '';
+  let st;
+  if (rec.readAt && (!moved || dated >= moved)) st = 'done';
+  else st = byPlace || (rec.readAt ? 'done' : '');
+  return { st, at: Math.max(moved, dated) };
+}
+// Отмечаем момент, когда сдвинулось место чтения (простое открытие книги не считается)
+function stamp(rec) {
+  const p = rec.percent || 0;
+  if (rec.pSeen === undefined) rec.pSeen = p;
+  else if (Math.abs(p - rec.pSeen) > 0.002) {
+    rec.pSeen = p;
+    rec.progressAt = Date.now();
+  }
+}
+
 // Один раз на книгу дочитываем из файла то, чего нет в записи библиотеки
 async function fillMeta(rec) {
   if (rec.eco) return;
@@ -80,9 +103,18 @@ async function snapshot() {
   const books = [];
   for (const r of recs) {
     await fillMeta(r);
+    books.push(await describe(r, recs));
+  }
+  return books;
+}
+
+async function describe(r, recs) {
     const i = r.info || {};
-    books.push({
+    const state = readState(r);
+    return {
       eid: await ecoId(r.name),
+      st: state.st,
+      stAt: state.at,
       name: r.name,
       title: r.title || '',
       author: r.author || '',
@@ -99,9 +131,7 @@ async function snapshot() {
       rating: i.rating || '',
       status: i.status || '',
       cover: await smallCover(r.thumb),
-    });
-  }
-  return books;
+    };
 }
 
 export function publish() {
@@ -109,10 +139,17 @@ export function publish() {
   if (!p || !ctx || library.inMemory) return chain;
   clearTimeout(timer);
   chain = chain
-    .then(async () => p.publish({ data: JSON.stringify({ v: 1, at: Date.now(), books: await snapshot() }) }))
+    .then(async () => {
+      const device = (await p.device()).id;
+      const books = await snapshot();
+      await p.publish({ data: JSON.stringify({ v: 1, device, books }) });
+      last = { device, books };
+      uploadSnapshot(device, books).catch((e) => console.warn('polka upload', e)); // нет сети — отправим в другой раз
+    })
     .catch((e) => console.warn('eco publish', e));
   return chain;
 }
+let last = null;
 function schedule() {
   clearTimeout(timer);
   // пока открыта книга, позиция сохраняется часто — снимок делаем при выходе из неё или из приложения
@@ -155,14 +192,65 @@ async function takeRequest() {
   }
 }
 
-/** Кнопка «Синхронизировать» в настройках. */
-export async function syncWithPolka() {
-  const p = P();
-  if (!p) return;
+/** Кнопка «Добавить в Полку» на карточке книги. */
+export async function addToPolka(rec) {
+  try {
+    const recs = await library.list();
+    await fillMeta(rec);
+    const b = await describe(rec, recs);
+    await sendCard({
+      type: 'book', title: b.title, status: b.st || 'want', year: b.year, country: b.author, pages: b.pages,
+      cover: b.cover, tags: [...new Set([...b.genres, ...b.fandom, ...b.tags])].slice(0, 40),
+      description: [b.desc, b.series ? 'Серия: ' + b.series : '', b.pairing ? 'Пэйринг: ' + b.pairing : ''].filter(Boolean).join('\n\n'),
+      source: 'reader', readerId: b.eid,
+    });
+    ctx.toast('Отправлено в Полку: появится при следующем её открытии', 4000);
+  } catch (e) {
+    ctx.toast(e.message || 'Не удалось отправить', 4500);
+  }
+}
+
+async function syncNow() {
   ctx.toast('Синхронизирую с Полкой…');
-  await publish();
-  const r = await p.openPolka();
-  if (!r?.ok) ctx.toast('Приложение «Полка» не найдено', 4000);
+  try {
+    await publish();
+    if (!last) throw new Error('Не удалось собрать список книг');
+    await uploadSnapshot(last.device, last.books, true);
+    ctx.toast(`Готово: книг отправлено ${last.books.length}`);
+  } catch (e) {
+    ctx.toast(e.message || 'Не удалось синхронизировать', 4500);
+  }
+}
+
+/** Раздел «Полка» в настройках: вход и синхронизация. */
+export function polkaPage(rerender) {
+  if (polkaName()) {
+    return el('div', {},
+      el('div', { class: 'set-help', text: `Вход выполнен: ${polkaName()}. Изменения уходят в облако сами, Полка забирает их при запуске.` }),
+      el('div', { class: 'set-actions' },
+        el('button', { class: 'btn primary', onclick: syncNow }, 'Синхронизировать'),
+        el('button', { class: 'btn', onclick: () => { polkaLogout(); rerender(); } }, 'Выйти')),
+    );
+  }
+  const name = el('input', { type: 'text', class: 'text-input', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Имя пользователя', placeholder: 'Имя пользователя' });
+  const pass = el('input', { type: 'password', class: 'text-input', autocomplete: 'off', 'aria-label': 'Пароль', placeholder: 'Пароль' });
+  const enter = el('button', { class: 'btn primary', onclick: async () => {
+    if (!name.value.trim() || !pass.value) return ctx.toast('Заполни оба поля');
+    enter.disabled = true;
+    try {
+      await polkaLogin(name.value.trim(), pass.value);
+      rerender();
+      syncNow();
+    } catch (e) {
+      ctx.toast(e.message, 4500);
+      enter.disabled = false;
+    }
+  } }, 'Войти');
+  return el('div', {},
+    el('div', { class: 'set-help', text: 'Тот же вход, что в Полке. Новую учётную запись создают в ней.' }),
+    name, pass,
+    el('div', { class: 'set-actions' }, enter),
+  );
 }
 
 export async function initEco(context) {
@@ -170,7 +258,7 @@ export async function initEco(context) {
   ctx = context;
   const save = library.save;
   const remove = library.remove.bind(library);
-  library.save = (rec) => Promise.resolve(save(rec)).then((x) => { schedule(); return x; });
+  library.save = (rec) => { stamp(rec); return Promise.resolve(save(rec)).then((x) => { schedule(); return x; }); };
   library.remove = (id) => remove(id).then((x) => { publish(); return x; });
   window.addEventListener('fo-eco', takeRequest);
   document.addEventListener('visibilitychange', () => {

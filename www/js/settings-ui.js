@@ -415,13 +415,19 @@ export function createSettingsUI(ctx) {
               chevron()),
           );
         }
-        if (ctx.syncPolka) {
+        if (ctx.polkaPage) {
           body.append(
-            el('button', { class: 'menu-item', onclick: () => ctx.syncPolka() },
+            el('button', { class: 'menu-item', onclick: () => go('polka') },
               el('span', { class: 'mi-ic' }, ctx.iconEl('i-save')),
-              el('div', { class: 'main' }, el('b', { text: 'Синхронизировать с Полкой' }), el('small', { text: 'Передать книги и прогресс чтения' }))),
+              el('div', { class: 'main' }, el('b', { text: 'Полка' }), el('small', { text: 'Вход и синхронизация' })),
+              chevron()),
           );
         }
+        return;
+      }
+      if (pageId === 'polka') {
+        sheet.setTitle('Полка');
+        body.append(ctx.polkaPage(rerender));
         return;
       }
       const page = pageId.startsWith('style:') ? stylePage(pageId.slice(6)) : PAGES.find((p) => p.id === pageId);
