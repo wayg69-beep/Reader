@@ -141,16 +141,19 @@ function openPanel({ side, title, back = false, peek = false, onClose }) {
   const inLib = !!$('#reader')?.hidden; // на главной настройки — отдельное окно по центру
   const root = el('aside', { class: 'panel ' + shown + (inLib ? ' modal' : ''), role: 'dialog', 'aria-label': title }, head, body);
   if (inLib) root.style.setProperty('--lib-top', Math.ceil(($('.lib-head')?.getBoundingClientRect().bottom || 90) + 8) + 'px');
+  let eyeBtn = null;
   if (peek) {
     // «глазик»: пока держите палец, панель почти прозрачна — видно, как выглядит страница
-    const eye = el('button', { class: 'icon-btn', 'aria-label': 'Подержать: посмотреть страницу сквозь панель' }, iconEl('i-eye'));
+    const eye = el('button', { class: 'icon-btn peek-btn', oncontextmenu: (e) => e.preventDefault(), 'aria-label': 'Подержать: посмотреть страницу сквозь панель' }, iconEl('i-eye'));
     const on = (v) => (e) => {
       e.preventDefault();
       root.classList.toggle('peek', v);
+      document.documentElement.classList.toggle('peeking', v); // на главной убираем и размытие за окном
     };
     eye.addEventListener('pointerdown', on(true));
     for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) eye.addEventListener(ev, on(false));
     head.append(eye);
+    eyeBtn = eye;
   }
   head.append(closeBtn);
   const inLib2 = !!$('#reader')?.hidden;

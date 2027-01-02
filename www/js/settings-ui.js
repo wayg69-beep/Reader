@@ -404,6 +404,11 @@ export function createSettingsUI(ctx) {
       current = pageId;
       const body = sheet.body;
       body.replaceChildren();
+      // «глазик» — только там, где изменения видно за панелью: на главной это оформление, в книге — вид страницы
+      const eye = sheet.head.querySelector('.peek-btn');
+      const inLib = sheet.root.classList.contains('modal');
+      const seen = inLib ? pageId === 'look' : ['colors', 'font', 'page', 'styles', 'status'].includes(pageId) || pageId.startsWith('style:');
+      if (eye) eye.hidden = !seen;
       sheet.back.hidden = stack.length === 0;
       if (pageId === 'root') {
         sheet.setTitle('Настройки');

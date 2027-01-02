@@ -232,8 +232,8 @@ export function polkaPage(rerender) {
         el('button', { class: 'btn', onclick: () => { polkaLogout(); rerender(); } }, 'Выйти')),
     );
   }
-  const name = el('input', { type: 'text', class: 'text-input', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Имя пользователя', placeholder: 'Имя пользователя' });
-  const pass = el('input', { type: 'password', class: 'text-input', autocomplete: 'off', 'aria-label': 'Пароль', placeholder: 'Пароль' });
+  const name = el('input', { type: 'text', class: 'text-input', autocomplete: 'off', autocapitalize: 'off', 'aria-label': 'Имя пользователя' });
+  const pass = el('input', { type: 'password', class: 'text-input', autocomplete: 'off', 'aria-label': 'Пароль' });
   const enter = el('button', { class: 'btn primary', onclick: async () => {
     if (!name.value.trim() || !pass.value) return ctx.toast('Заполни оба поля');
     enter.disabled = true;
@@ -248,8 +248,10 @@ export function polkaPage(rerender) {
   } }, 'Войти');
   return el('div', {},
     el('div', { class: 'set-help', text: 'Тот же вход, что в Полке. Новую учётную запись создают в ней.' }),
-    name, pass,
-    el('div', { class: 'set-actions' }, enter),
+    el('div', { class: 'polka-form' },
+      el('label', { class: 'polka-field' }, el('span', { text: 'Имя пользователя' }), name),
+      el('label', { class: 'polka-field' }, el('span', { text: 'Пароль' }), pass),
+      enter),
   );
 }
 
