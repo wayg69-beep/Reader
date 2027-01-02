@@ -1968,6 +1968,21 @@ function pinBackground() {
 }
 pinBackground();
 window.addEventListener('resize', pinBackground);
+
+// фокус не должен «залипать» в поиске: Android прячет клавиатуру, но поле остаётся выбранным
+const searching = () => (document.activeElement?.matches?.('input[type="search"]') ? document.activeElement : null);
+let kbW = innerWidth;
+let kbLow = innerHeight; // самая маленькая высота окна, пока клавиатура открыта
+window.addEventListener('resize', () => {
+  const h = innerHeight;
+  if (innerWidth !== kbW) { kbW = innerWidth; kbLow = h; return; }
+  if (h - kbLow > 120) { searching()?.blur(); kbLow = h; } // окно выросло — клавиатуру убрали
+  else kbLow = Math.min(kbLow, h);
+});
+document.addEventListener('focusin', () => { kbLow = innerHeight; });
+// нажали мимо поля — фокус снимается; списки выбора делают это сразу, иначе нажатие снова открывает клавиатуру
+document.addEventListener('pointerdown', (e) => { if (e.target.closest?.('select')) searching()?.blur(); }, true);
+document.addEventListener('click', (e) => { if (!e.target.closest?.('input, label, .sx')) searching()?.blur(); }, true);
 $('#lib-sort').value = libView.sort;
 $('#lib-sort').addEventListener('change', (e) => {
   libView.sort = e.target.value;
